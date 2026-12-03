@@ -419,6 +419,13 @@ function update_selection() {
   let checks = file_checks();
   let n = checks.filter(c => c.checked).length;
   checks.forEach(c => c.closest(".file-row").classList.toggle("is-selected", c.checked));
+  // A collapsed upload's visible checkbox shows "partly selected" for its hidden files.
+  document.querySelectorAll("#body .file-row.code-collapsed.rail-start .file-check").forEach(box => {
+    let code = box.closest(".file-row").dataset.code;
+    let group = checks.filter(c => c.closest(".file-row").dataset.code === code);
+    let k = group.filter(c => c.checked).length;
+    box.indeterminate = k > 0 && k < group.length;
+  });
   let panel = document.querySelector("#body .panel");
   if (panel) {
     panel.classList.toggle("has-selection", n > 0);
@@ -488,13 +495,22 @@ function select_all(box) {
 // Shift+click selects the range from the previously clicked checkbox.
 function file_check_click(e, box) {
   let checks = file_checks();
+  let targets = [box];
   if (e.shiftKey && last_checked && last_checked !== box) {
     let a = checks.indexOf(last_checked);
     let b = checks.indexOf(box);
     if (a >= 0 && b >= 0) {
-      checks.slice(Math.min(a, b), Math.max(a, b) + 1).filter(c => !c.closest(".file-row").hidden).forEach(c => c.checked = box.checked);
+      targets = checks.slice(Math.min(a, b), Math.max(a, b) + 1).filter(c => !c.closest(".file-row").hidden);
     }
   }
+  // A collapsed upload shows only its first row; checking that row stands for the
+  // whole upload, so its hidden files follow.
+  let codes = new Set(targets.map(c => c.closest(".file-row")).filter(r => r.classList.contains("code-collapsed")).map(r => r.dataset.code));
+  checks.forEach(c => {
+    if (targets.includes(c) || codes.has(c.closest(".file-row").dataset.code)) {
+      c.checked = box.checked;
+    }
+  });
   last_checked = box;
   update_selection();
 }
