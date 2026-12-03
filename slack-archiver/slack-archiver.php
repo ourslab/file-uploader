@@ -219,8 +219,9 @@
       $parent = $messages[0];
       $replies = array_reverse(array_slice($messages, 1));
       echo "<div class=\"thread" . (count($replies) > 0 ? " has-replies" : "") . "\">";
-      foreach($replies as $reply){
-        render_message($reply, "message-item reply", $icons);
+      foreach($replies as $i => $reply){
+        // The reply right above the parent ends the thread line with an arrow.
+        render_message($reply, "message-item reply" . ($i == count($replies) - 1 ? " reply-last" : ""), $icons);
       }
       render_message($parent, "message-item parent", $icons);
       echo "</div>";

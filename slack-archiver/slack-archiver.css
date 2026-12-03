@@ -96,15 +96,61 @@ body {
   position: relative;
 }
 
+/* Thread line: runs down the replies in the column of the parent's avatar and ends
+   in an arrow pointing at the message they answer. */
 .message-item.reply::before {
   content: "";
   position: absolute;
-  left: 36px;
+  left: 37px;
   top: 0;
   bottom: 0;
-  width: 4px;
-  background-color: #35373b;
-  border-radius: 2px;
+  width: 2px;
+  background-color: #4a4d51;
+}
+.thread .message-item.reply:first-child::before {
+  top: 21px;
+}
+/* Branch from the line to each reply's avatar; the topmost one is a rounded corner. */
+.message-item.reply .message-gutter::before {
+  content: "";
+  position: absolute;
+  left: 37px;
+  top: 21px;
+  width: 22px;
+  height: 2px;
+  background-color: #4a4d51;
+}
+.thread .message-item.reply:first-child .message-gutter::before {
+  height: 10px;
+  background: none;
+  border-top: 2px solid #4a4d51;
+  border-left: 2px solid #4a4d51;
+  border-top-left-radius: 8px;
+}
+.message-item.reply-last::before {
+  bottom: 4px;
+}
+.message-item.reply-last::after {
+  content: "";
+  position: absolute;
+  left: 33px;
+  bottom: 2px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid #4a4d51;
+  border-bottom: 2px solid #4a4d51;
+  transform: rotate(45deg);
+}
+.thread.has-replies:hover .message-item.reply::before,
+.thread.has-replies:hover .message-item.reply .message-gutter::before {
+  background-color: #1d9bd1;
+}
+.thread.has-replies:hover .message-item.reply:first-child .message-gutter::before {
+  background: none;
+  border-color: #1d9bd1;
+}
+.thread.has-replies:hover .message-item.reply-last::after {
+  border-color: #1d9bd1;
 }
 
 .message-gutter {
