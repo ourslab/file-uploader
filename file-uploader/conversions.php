@@ -162,23 +162,42 @@
     }
     return true;
   }
+  // Upload directory (files/<tag>/<code>) of a record; names may contain folders.
+  function upload_root_of($data) {
+    $suffix = "/" . $data['name'];
+    if (substr($data['path'], -strlen($suffix)) === $suffix) {
+      return substr($data['path'], 0, -strlen($suffix));
+    }
+    return dirname($data['path']);
+  }
+  // Runs in the upload directory. Names are relative to it ("fig/a.png"), so the
+  // outputs of a file in a folder are written next to it ("fig/a.web.jpg").
   function run_conversion($conv_id, $data) {
-    $dst_dir = dirname($data['path']);
+    $dst_dir = upload_root_of($data);
     $code = $data['code'];
     $tag = $data['tag'];
     $src = $data['name'];
-    $stem = file_stem_of($src);
+    $folder = dirname($src) == "." ? "" : dirname($src) . "/";
+    $stem = $folder . file_stem_of($src);
     $q_src = escapeshellarg($src);
     $outputs = array();
     switch ($conv_id) {
       case 'tex-pdf':
+        // TeX resolves \input and images from the folder of the .tex file.
+        $cwd = getcwd();
+        if ($folder !== "") {
+          chdir($folder);
+        }
+        $local_stem = file_stem_of($src);
         $started = time();
-        $problem = tex_compile($dst_dir, $src, $code, $tag, false) != 0;
+        $problem = tex_compile($dst_dir . ($folder === "" ? "" : "/" . rtrim($folder, "/")), substr($src, strlen($folder)), $code, $tag, false, $folder) != 0;
         clearstatcache();
-        $pdf_made = is_file("{$stem}.pdf") && filemtime("{$stem}.pdf") >= $started - 1;
+        $pdf_made = is_file("{$local_stem}.pdf") && filemtime("{$local_stem}.pdf") >= $started - 1;
+        $log_tail = tail_of_file("{$local_stem}.out.txt");
+        chdir($cwd);
         if (!$pdf_made) {
           global $conv_errors;
-          $conv_errors[] = "TeX log ({$stem}.out.txt):\n" . tail_of_file("{$stem}.out.txt");
+          $conv_errors[] = "TeX log ({$stem}.out.txt):\n" . $log_tail;
           return [false, "TeX compile failed."];
         }
         if ($problem) {
@@ -250,8 +269,8 @@
         }
         $resized_by_sent = array();
         $resized_by_name = array();
-        foreach ($sources as $s) {
-          $resized = file_stem_of($s['name']) . ".resized.pdf";
+        foreach ($sources as $i => $s) {
+          $resized = "_merge_{$i}.resized.pdf";
           sh("pdfjam --paper a4paper --no-landscape --fitpaper false --outfile " . escapeshellarg($resized) . " " . escapeshellarg($s['name']));
           $resized_by_sent[] = escapeshellarg($resized);
           $resized_by_name[$s['name']] = escapeshellarg($resized);
@@ -325,7 +344,7 @@
       return;
     }
     $cwd = getcwd();
-    chdir(dirname($data['path']));
+    chdir(upload_root_of($data));
     [$ok, $error] = run_conversion($conv_id, $data);
     chdir($cwd);
     if ($ok) {

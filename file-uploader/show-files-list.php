@@ -21,6 +21,14 @@
     $query = sql_select("SentFiles", "id", "path='{$data['path']}'");
     if ($query->rowCount() == 0 && is_file($data['path'])) {
       unlink($data['path']);
+      prune_empty_dirs(dirname($data['path']));
+    }
+  }
+  // Remove folders left empty by a delete or move (files/<tag>/<code>/...), bottom up,
+  // up to and including the upload directory itself.
+  function prune_empty_dirs($dir) {
+    while (substr_count($dir, "/") >= 2 && strpos($dir, "files/") === 0 && is_dir($dir) && @rmdir($dir)) {
+      $dir = dirname($dir);
     }
   }
   // POST files-pack (comma separated ids): zip the selected files, whatever upload
@@ -55,15 +63,20 @@
     // same name from different uploads do not collide inside the ZIP.
     $stage = "{$dst_dir}/_pack";
     mkdir($stage, 0755);
+    // Files from folder uploads keep their folders inside the ZIP.
     $used = array();
     foreach ($members as $data) {
       $name = $data['name'];
+      $dir = dirname($name) == "." ? "" : dirname($name) . "/";
       $stem = file_stem_of($name);
       $ext = pathinfo($name, PATHINFO_EXTENSION);
       for ($i = 2; isset($used[$name]); $i++) {
-        $name = $ext === "" ? "{$stem} ({$i})" : "{$stem} ({$i}).{$ext}";
+        $name = $ext === "" ? "{$dir}{$stem} ({$i})" : "{$dir}{$stem} ({$i}).{$ext}";
       }
       $used[$name] = true;
+      if ($dir !== "" && !is_dir("{$stage}/{$dir}")) {
+        mkdir("{$stage}/{$dir}", 0755, true);
+      }
       symlink(realpath($data['path']), "{$stage}/{$name}");
     }
     $cwd = getcwd();
@@ -112,14 +125,21 @@
       }
       $files_count = 0;
       $upload_errors = array();
+      // paths[] (same order as files[]) carries the path inside a dropped or chosen
+      // folder, e.g. "report/fig/a.png"; the folders are recreated under the upload.
+      $paths = isset($_POST['paths']) && is_array($_POST['paths']) ? $_POST['paths'] : array();
       for ($a = 0; $a < count($_FILES['files']['name']); $a++) {
         $temp_path = $_FILES['files']['tmp_name'][$a];
         $file_name = safe_str($_FILES['files']['name'][$a]);
+        if (isset($paths[$a])) {
+          $rel = safe_rel_path($paths[$a]);
+          if ($rel !== "") {
+            $file_name = $rel;
+          }
+        }
         if (is_uploaded_file($temp_path) == false) {
           $upload_errors[] = "{$file_name}: upload error code {$_FILES['files']['error'][$a]}";
           continue;
-        } else {
-          $files_count += 1;
         }
         $file_ext = explode('.', $file_name);
         $file_ext = array_pop($file_ext);
@@ -127,7 +147,15 @@
           $file_name .= ".txt";
         }
         $file_path = "{$dst_dir}/{$file_name}";
-        move_uploaded_file($temp_path, $file_path);
+        if (!is_dir(dirname($file_path)) && !@mkdir(dirname($file_path), 0755, true)) {
+          $upload_errors[] = "{$file_name}: could not create the folder (a file with the same name exists?)";
+          continue;
+        }
+        if (is_dir($file_path) || !move_uploaded_file($temp_path, $file_path)) {
+          $upload_errors[] = "{$file_name}: could not be saved on the server";
+          continue;
+        }
+        $files_count += 1;
         $query = sql_select("SentFiles", "id", "name='{$file_name}' and code='{$code}'");
         if ($data = sql_data($query)) {
           sql_update("SentFiles", "stt=1", "id={$data['id']}");
@@ -135,11 +163,20 @@
           sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'$file_name','$file_path','$code','$file_tag',1");
         }
       }
+      global $upload_code;
+      $upload_code = $code;
       if (count($upload_errors) > 0) {
         global $error_popups;
         array_push($error_popups, ["Some files could not be uploaded", implode("\n", $upload_errors) . "\n\n(1: too large for upload_max_filesize, 2: too large for the form, 3: partial upload, 4: no file, 6: no temp dir, 7: cannot write to disk)"]);
       }
-      if ($files_count == 0) {
+      // A large folder is sent in several requests (upload-final=0 until the last one).
+      if (isset($_POST['upload-final']) && $_POST['upload-final'] === "0" && $files_count > 0) {
+        return;
+      }
+      if (!empty($_POST['upload-total']) && intval($_POST['upload-total']) > 1) {
+        global $msg;
+        array_push($msg, plural_files(intval($_POST['upload-total'])) . " uploaded.");
+      } else if ($files_count == 0) {
         global $warn;
         array_push($warn, "Some error occurred while submitting your file.");
       } else if ($files_count == 1) {
@@ -285,8 +322,8 @@
         $conflicts[] = $data['name'];
         continue;
       }
-      if (!is_dir($dst_dir)) {
-        mkdir($dst_dir, 0755, true);
+      if (!is_dir(dirname($dst))) {
+        mkdir(dirname($dst), 0755, true);
       }
       if (is_file($data['path']) && !rename($data['path'], $dst)) {
         $failed[] = $data['name'];
@@ -294,7 +331,7 @@
       }
       // Older duplicate records may share the path; move them along.
       sql_update("SentFiles", "tag='{$to}', path='{$dst}'", "path='{$data['path']}' AND tag='{$data['tag']}'");
-      @rmdir(dirname($data['path']));
+      prune_empty_dirs(dirname($data['path']));
       $moved++;
     }
     if ($moved > 0) {
@@ -365,6 +402,62 @@
     echo "</div>";
     echo "</details>";
   }
+  // Rows of one upload as a tree: names from folder uploads contain "/" ("fig/a.png").
+  // Folders come first (natural order), then files; at the top level files keep the
+  // upload order. A chain of folders that only contain one folder is one row ("a/b/c").
+  function file_tree_rows($records) {
+    $root = array('dirs' => array(), 'files' => array(), 'ids' => array());
+    foreach ($records as $data) {
+      $parts = explode("/", $data['name']);
+      $data['base'] = array_pop($parts);
+      $node = &$root;
+      foreach ($parts as $part) {
+        $part = (string)$part;
+        if (!isset($node['dirs'][$part])) {
+          $node['dirs'][$part] = array('dirs' => array(), 'files' => array(), 'ids' => array());
+        }
+        $node = &$node['dirs'][$part];
+        $node['ids'][] = $data['id'];
+      }
+      $node['files'][] = $data;
+      unset($node);
+    }
+    $rows = array();
+    file_tree_emit($root, "", 0, $rows);
+    foreach ($rows as &$row) {
+      if ($row['type'] == "folder") {
+        $row['code'] = $records[0]['code'];
+      }
+    }
+    unset($row);
+    return $rows;
+  }
+  function file_tree_emit($node, $path, $depth, &$rows) {
+    $dirs = $node['dirs'];
+    uksort($dirs, function($a, $b) { return strnatcasecmp((string)$a, (string)$b); });
+    foreach ($dirs as $name => $child) {
+      $label = (string)$name;
+      $full = $path === "" ? $label : "{$path}/{$label}";
+      while (count($child['files']) == 0 && count($child['dirs']) == 1) {
+        $keys = array_keys($child['dirs']);
+        $label .= "/{$keys[0]}";
+        $full .= "/{$keys[0]}";
+        $child = $child['dirs'][$keys[0]];
+      }
+      $rows[] = array('type' => "folder", 'folder' => $full, 'dir' => $path, 'label' => $label, 'depth' => $depth, 'ids' => $child['ids']);
+      file_tree_emit($child, $full, $depth + 1, $rows);
+    }
+    $files = $node['files'];
+    if ($depth > 0) {
+      usort($files, function($a, $b) { return strnatcasecmp($a['base'], $b['base']); });
+    }
+    foreach ($files as $data) {
+      $data['type'] = "file";
+      $data['dir'] = $path;
+      $data['depth'] = $depth;
+      $rows[] = $data;
+    }
+  }
   function show_files_list($files_per_page, $show_trash, $file_tag) {
     global $img_exts, $convert_enabled, $trash_retention_days;
     $active_count = sql_select("SentFiles", "id", "stt=1 and tag='{$file_tag}'")->rowCount();
@@ -416,58 +509,99 @@
     }
     // Keep the files of one upload (code) together, newest upload first, so a bracket
     // on the left can mark each upload. The query is id DESC, so the first time a code
-    // appears is its newest file.
+    // appears is its newest file. Files from folder uploads are shown as a tree.
     $by_code = array();
     while ($data = sql_data($query)) {
       $by_code[$data['code']][] = $data;
     }
     $rows = array();
-    foreach ($by_code as $code_rows) {
-      $n = count($code_rows);
-      foreach ($code_rows as $i => $data) {
-        $data['rail'] = $n == 1 ? "single" : ($i == 0 ? "start" : ($i == $n - 1 ? "end" : "mid"));
-        $data['code_count'] = $n;
-        $rows[] = $data;
+    foreach ($by_code as $code_files) {
+      $group = file_tree_rows($code_files);
+      $n = count($group);
+      // Files the collapsed upload hides: all but the first row (or its folder).
+      $first = $group[0];
+      $hidden_count = count($code_files) - ($first['type'] == "folder" ? count($first['ids']) : 1);
+      foreach ($group as $i => $row) {
+        $row['rail'] = $n == 1 ? "single" : ($i == 0 ? "start" : ($i == $n - 1 ? "end" : "mid"));
+        $row['first'] = $i == 0;
+        $row['code_count'] = count($code_files);
+        $row['hidden_count'] = $hidden_count;
+        $rows[] = $row;
       }
     }
     echo "<ul class=\"file-list\">";
     foreach ($rows as $data) {
-      $file_ext = file_ext_of($data['name']);
-      $kind = file_kind_of($file_ext);
-      $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
+      $depth = intval($data['depth']);
+      $dir_attr = htmlspecialchars($data['dir'], ENT_QUOTES);
+      $classes = "file-row rail-{$data['rail']}" . ($data['first'] ? " code-first" : "") . ($data['type'] == "folder" ? " folder-row" : "");
       $date = code_to_label($data['code']);
       if ($can_edit) {
         // Clicking the upload date selects every file of that upload (same code).
         $date = "<button type=\"button\" class=\"code-select\" title=\"Select all files of this upload\" onclick=\"select_code(this)\" onmouseenter=\"code_highlight(this)\" onmouseleave=\"code_highlight(null)\" onfocus=\"code_highlight(this)\" onblur=\"code_highlight(null)\">{$date}</button>";
       }
+      if ($data['type'] == "folder") {
+        $folder_attr = htmlspecialchars($data['folder'], ENT_QUOTES);
+        $ids = implode(",", $data['ids']);
+        $draggable = $can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move the folder\"" : "";
+        echo "<li class=\"{$classes}\" style=\"--depth:{$depth}\" data-code=\"{$data['code']}\" data-dir=\"{$dir_attr}\" data-folder=\"{$folder_attr}\" data-ids=\"{$ids}\"{$draggable}>";
+        if ($can_edit) {
+          echo "<input type=\"checkbox\" class=\"folder-check\" onclick=\"folder_check_click(event, this)\" aria-label=\"Select the folder {$data['label']}\">";
+        }
+      } else {
+        $draggable = $can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move\"" : "";
+        echo "<li class=\"{$classes}\" style=\"--depth:{$depth}\" data-code=\"{$data['code']}\" data-dir=\"{$dir_attr}\" data-id=\"{$data['id']}\"{$draggable}>";
+        if ($can_edit) {
+          echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
+        }
+      }
+      // Bracket marking one upload: click it to select the whole upload; the toggle on
+      // its first row collapses the upload to that row. (Rail classes are updated by the
+      // script when folders are opened or closed.)
+      $rail_events = $can_edit ? " onclick=\"select_code(this)\" onmouseenter=\"code_highlight(this)\" onmouseleave=\"code_highlight(null)\" title=\"Select all {$data['code_count']} files of this upload\"" : "";
+      echo "<span class=\"code-rail\"{$rail_events}>";
+      if ($data['first'] && $data['hidden_count'] > 0) {
+        echo "<button type=\"button\" class=\"rail-toggle\" onclick=\"event.stopPropagation(); toggle_code(this)\" title=\"Collapse / expand this upload\" data-hidden=\"+{$data['hidden_count']}\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 9l6 6 6-6\"/></svg></button>";
+      }
+      echo "</span>";
+      if ($depth > 0) {
+        echo "<span class=\"tree-indent\" aria-hidden=\"true\"></span>";
+      }
+      if ($data['type'] == "folder") {
+        $count = count($data['ids']);
+        $meta = plural_files($count) . " &middot; {$date}";
+        if ($data['dir'] !== "") {
+          // Where this folder is, for trees deeper than the indentation can show.
+          $meta = "in {$data['dir']} &middot; {$meta}";
+        }
+        echo "<button type=\"button\" class=\"file-badge kind-dir folder-toggle\" onclick=\"toggle_folder(this, event)\" title=\"Open / close (Alt+click: with all subfolders)\">";
+        echo "<svg class=\"chevron\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M9 6l6 6-6 6\"/></svg>";
+        echo "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/></svg>";
+        echo "</button>";
+        echo "<div class=\"file-main\">";
+        echo "<button type=\"button\" class=\"file-name folder-name\" onclick=\"toggle_folder(this, event)\" title=\"{$data['folder']}/\">{$data['label']}/</button>";
+        echo "<span class=\"file-meta\">{$meta}</span>";
+        echo "</div>";
+        echo "<div class=\"file-actions\">";
+        if ($show_trash && $can_edit) {
+          echo "<button type=\"button\" class=\"btn\" onclick=\"files_action('files-restore', [{$ids}])\">Restore</button>";
+        }
+        echo "</div>";
+        echo "</li>";
+        continue;
+      }
+      $file_ext = file_ext_of($data['name']);
+      $kind = file_kind_of($file_ext);
+      $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
       $meta = "#{$data['id']} &middot; {$date}";
       if ($show_trash && isset($data['purge_in_hours']) && $data['purge_in_hours'] !== null) {
         $hours = max(0, intval($data['purge_in_hours']));
         $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
       }
-      $draggable = $can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move\"" : "";
-      echo "<li class=\"file-row rail-{$data['rail']}\" data-code=\"{$data['code']}\" data-id=\"{$data['id']}\"{$draggable}>";
-      if ($can_edit) {
-        echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
-      }
-      // Bracket marking one upload: click it to select the whole upload; the toggle on
-      // its first row collapses the upload to that row.
-      if ($data['rail'] == "single") {
-        echo "<span class=\"code-rail\"></span>";
-      } else {
-        $rail_events = $can_edit ? " onclick=\"select_code(this)\" onmouseenter=\"code_highlight(this)\" onmouseleave=\"code_highlight(null)\" title=\"Select all {$data['code_count']} files of this upload\"" : "";
-        echo "<span class=\"code-rail\"{$rail_events}>";
-        if ($data['rail'] == "start") {
-          $hidden_count = $data['code_count'] - 1;
-          echo "<button type=\"button\" class=\"rail-toggle\" onclick=\"event.stopPropagation(); toggle_code(this)\" title=\"Collapse / expand this upload\" data-hidden=\"+{$hidden_count}\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 9l6 6 6-6\"/></svg></button>";
-        }
-        echo "</span>";
-      }
       echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
       echo "<div class=\"file-main\">";
       // Browsers cannot show tif/heic/eps, so only these get a hover preview.
       $preview = in_array($file_ext, ["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "svg", "avif"]) ? " data-preview=\"/file-uploader/{$data['path']}\"" : "";
-      echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\"{$preview}>{$data['name']}</a>";
+      echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\"{$preview}>{$data['base']}</a>";
       echo "<span class=\"file-meta\">{$meta}</span>";
       echo "</div>";
       echo "<div class=\"file-actions\">";

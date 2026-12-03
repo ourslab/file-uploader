@@ -9,6 +9,8 @@ let notice_event = null;
 let notice_hidden = null;
 let busy_count = 0;
 let embed_mode = false;
+let upload_max_files = 20;   // PHP max_file_uploads, set by the server
+let upload_max_bytes = 0;    // PHP post_max_size in bytes (0: unlimited), set by the server
 function add_info(str, cls) {
   if (embed_mode) {
     // The embedded upload button is too small to show messages; only warnings matter.
@@ -202,24 +204,62 @@ async function file_uploader_screen(e) {
   if (!is_external_drag(e)) {
     return;
   }
-  if (e.dataTransfer.files) {
-    if (e.dataTransfer.files.length) {
-      document.getElementById("file-uploader-selector").files = e.dataTransfer.files;
-      file_send();
+  let dt = e.dataTransfer;
+  // Entries must be taken synchronously, before the first await.
+  let entries = Array.from(dt.items || []).filter(i => i.kind == "file").map(i => i.webkitGetAsEntry ? i.webkitGetAsEntry() : null).filter(Boolean);
+  let files = Array.from(dt.files || []);
+  let url = files.length ? "" : dt.getData("text/plain");
+  if (entries.some(en => en.isDirectory)) {
+    document.getElementById("file-uploader-screen").style["display"] = "none";
+    show_busy("Reading folders...");
+    let items;
+    try {
+      items = await items_from_entries(entries);
+    } finally {
+      hide_busy();
+    }
+    upload_items(items);
+  } else if (files.length) {
+    upload_items(files.map(f => ({ file: f, path: f.name })));
+  } else if (url) {
+    let res = await fetch(url, {mode: 'cors'});
+    if (res.ok) {
+      let file = new File([await res.arrayBuffer()], res.url.split('/').pop());
+      upload_items([{ file: file, path: file.name }]);
     } else {
-      e = await fetch(e.dataTransfer.getData("text/plain"), {mode: 'cors'});
-      if (e.ok) {
-        e.data = await e.arrayBuffer();
-        e.file = new File([e.data], e.url.split('/').pop());
-        e.dt = new DataTransfer();
-        e.dt.items.add(e.file);
-        document.getElementById("file-uploader-selector").files = e.dt.files; 
-        file_send();
-      } else {
-        show_error_popup(`Failed to fetch '${e.url}'`, `HTTP ${e.status} ${e.statusText}`);
-      }
+      show_error_popup(`Failed to fetch '${res.url}'`, `HTTP ${res.status} ${res.statusText}`);
     }
   }
+}
+// Walk dropped folders. readEntries returns at most 100 entries per call.
+async function items_from_entries(entries) {
+  let items = [];
+  let read_all = reader => new Promise((resolve, reject) => {
+    let all = [];
+    let next = () => reader.readEntries(batch => {
+      if (batch.length == 0) {
+        resolve(all);
+      } else {
+        all.push(...batch);
+        next();
+      }
+    }, reject);
+    next();
+  });
+  let walk = async entry => {
+    if (entry.isFile) {
+      let file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      items.push({ file: file, path: entry.fullPath.replace(/^\/+/, "") });
+    } else if (entry.isDirectory) {
+      for (let child of await read_all(entry.createReader())) {
+        await walk(child);
+      }
+    }
+  };
+  for (let entry of entries) {
+    await walk(entry);
+  }
+  return items;
 }
 
 // Fetch helper: a non-2xx response is shown in the error popup.
@@ -317,9 +357,10 @@ function update_body_html(html) {
   let parser = new DOMParser();
   let doc = parser.parseFromString(html, 'text/html');
   
+  let data = null;
   let ajaxMessages = doc.getElementById('ajax-messages');
   if (ajaxMessages) {
-    let data = JSON.parse(ajaxMessages.getAttribute('data-messages') || '{}');
+    data = JSON.parse(ajaxMessages.getAttribute('data-messages') || '{}');
     if (data.msg) {
       data.msg.forEach(str => add_message(str));
     }
@@ -345,6 +386,7 @@ function update_body_html(html) {
   }
   
   setup_next_reload();
+  return data;
 }
 
 // Setup next auto-reload timer
@@ -355,57 +397,94 @@ function setup_next_reload() {
   }
 }
 
+// File inputs: plain files, or a whole folder (webkitdirectory) with relative paths.
 function file_send(e=null) {
+  let input = e && e.target && e.target.files ? e.target : null;
+  let files = input ? Array.from(input.files) : [];
+  if (input) {
+    input.value = "";
+  }
+  upload_items(files.map(f => ({ file: f, path: f.webkitRelativePath || f.name })));
+}
+// System files that come along with folders and are never wanted.
+function is_junk_path(path) {
+  return path.split("/").some(p => /^(\.DS_Store|Thumbs\.db|desktop\.ini|__MACOSX)$/i.test(p) || /^\._/.test(p));
+}
+// Split an upload into requests that stay under PHP's max_file_uploads and post_max_size.
+function upload_batches(items) {
+  let limit_bytes = upload_max_bytes > 0 ? upload_max_bytes * 0.9 : Infinity;
+  let limit_files = Math.max(1, upload_max_files);
+  let batches = [];
+  let batch = [];
+  let bytes = 0;
+  for (let item of items) {
+    if (batch.length && (batch.length >= limit_files || bytes + item.file.size > limit_bytes)) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(item);
+    bytes += item.file.size;
+  }
+  if (batch.length) {
+    batches.push(batch);
+  }
+  return batches;
+}
+// items: [{file, path}], path being "name.ext" or "folder/sub/name.ext". All requests
+// go into one upload (code): the first creates it, the rest continue it.
+async function upload_items(items) {
   reload_clear();
+  document.getElementById("file-uploader-screen").style["display"] = "none";
+  items = items.filter(it => !is_junk_path(it.path));
+  if (items.length == 0) {
+    ajax_reload();
+    return;
+  }
   if (!is_removable_tag) {
-    let proceed = confirm("You cannot remove the file you sent. Would you still like to continue?")
-    if (!proceed) {
+    if (!confirm("You cannot remove the file you sent. Would you still like to continue?")) {
       ajax_reload();
       return;
     }
   }
-  
-  let formData = new FormData();
-  let files1 = document.getElementById("file-uploader-selector").files;
-  let files2 = document.getElementById("file-uploader-screen-selector").files;
-  
-  if (files1 && files1.length > 0) {
-    for (let i = 0; i < files1.length; i++) {
-      formData.append('files[]', files1[i]);
-    }
-  } else if (files2 && files2.length > 0) {
-    for (let i = 0; i < files2.length; i++) {
-      formData.append('files[]', files2[i]);
-    }
-  } else {
-    ajax_reload();
-    return;
-  }
-  
-  document.getElementById("file-uploader-screen").style["display"] = "none";
-  show_busy("Uploading...");
-
+  let batches = upload_batches(items);
   let url = location.href + (location.href.includes('?') ? '&' : '?') + 'ajax=1';
-  fetch_html(url, {
-    method: 'POST',
-    body: formData
-  })
-  .then(html => {
-    update_body_html(html);
+  let code = null;
+  let sent = 0;
+  show_busy("Uploading...");
+  try {
+    for (let i = 0; i < batches.length; i++) {
+      if (batches.length > 1) {
+        document.getElementById("busy-text").textContent = `Uploading ${sent} / ${items.length} files...`;
+      }
+      let form = new FormData();
+      for (let it of batches[i]) {
+        form.append('files[]', it.file, it.file.name);
+        form.append('paths[]', it.path);
+      }
+      if (code) {
+        form.append('upload-code', code);
+      }
+      form.append('upload-final', i == batches.length - 1 ? "1" : "0");
+      form.append('upload-total', String(items.length));
+      let data = update_body_html(await fetch_html(url, { method: 'POST', body: form }));
+      code = code || (data && data.upload_code);
+      sent += batches[i].length;
+      if (!code) {
+        // Nothing was stored (the reason is in the messages); do not go on.
+        break;
+      }
+    }
     if (embed_mode) {
       // Reloading fires the iframe load event; the LaTeX editor recompiles on it.
       location.reload();
     }
-  })
-  .catch(err => {
-    show_fetch_error("Upload failed", err);
+  } catch (err) {
+    show_fetch_error(sent ? `Upload stopped after ${sent} of ${items.length} files` : "Upload failed", err);
     ajax_reload();
-  })
-  .finally(() => {
+  } finally {
     hide_busy();
-    document.getElementById("file-uploader-selector").value = "";
-    document.getElementById("file-uploader-screen-selector").value = "";
-  });
+  }
 }
 // ---- Selection and bulk actions ----
 let last_checked = null;
@@ -419,8 +498,17 @@ function update_selection() {
   let checks = file_checks();
   let n = checks.filter(c => c.checked).length;
   checks.forEach(c => c.closest(".file-row").classList.toggle("is-selected", c.checked));
+  // A folder's checkbox is checked when all its files are, and "partly" when some are.
+  document.querySelectorAll("#body .folder-check").forEach(box => {
+    let row = box.closest(".file-row");
+    let group = checks.filter(c => in_folder(c.closest(".file-row"), row));
+    let k = group.filter(c => c.checked).length;
+    box.checked = k > 0 && k == group.length;
+    box.indeterminate = k > 0 && k < group.length;
+    row.classList.toggle("is-selected", box.checked);
+  });
   // A collapsed upload's visible checkbox shows "partly selected" for its hidden files.
-  document.querySelectorAll("#body .file-row.code-collapsed.rail-start .file-check").forEach(box => {
+  document.querySelectorAll("#body .file-row.code-collapsed.code-first .file-check").forEach(box => {
     let code = box.closest(".file-row").dataset.code;
     let group = checks.filter(c => c.closest(".file-row").dataset.code === code);
     let k = group.filter(c => c.checked).length;
@@ -463,12 +551,99 @@ function save_collapsed_codes() {
     localStorage.setItem("collapsed_codes", JSON.stringify(Array.from(collapsed_codes).slice(-500)));
   } catch (e) {}
 }
+// Folders (from folder uploads) start closed; the ones opened are remembered per browser.
+let expanded_folders = new Set();
+try {
+  expanded_folders = new Set(JSON.parse(localStorage.getItem("expanded_folders") || "[]"));
+} catch (e) {}
+function save_expanded_folders() {
+  try {
+    localStorage.setItem("expanded_folders", JSON.stringify(Array.from(expanded_folders).slice(-2000)));
+  } catch (e) {}
+}
+function folder_key(row) {
+  return row.dataset.code + "|" + row.dataset.folder;
+}
+// Whether row is inside the folder of folder_row (at any depth).
+function in_folder(row, folder_row) {
+  if (row.dataset.code !== folder_row.dataset.code) {
+    return false;
+  }
+  let dir = row.dataset.dir || "";
+  let f = folder_row.dataset.folder;
+  return dir === f || dir.startsWith(f + "/");
+}
+// Show / hide rows for collapsed uploads and closed folders, then redraw the brackets.
 function apply_collapsed_codes() {
-  document.querySelectorAll("#body .file-row").forEach(row => {
-    let collapsed = collapsed_codes.has(row.dataset.code);
-    row.classList.toggle("code-collapsed", collapsed);
-    row.hidden = collapsed && !row.classList.contains("rail-start");
+  let rows = Array.from(document.querySelectorAll("#body .file-row"));
+  let closed = {};
+  rows.forEach(row => {
+    if (row.dataset.folder === undefined) {
+      return;
+    }
+    let open = expanded_folders.has(folder_key(row));
+    row.classList.toggle("is-open", open);
+    if (!open) {
+      (closed[row.dataset.code] = closed[row.dataset.code] || []).push(row.dataset.folder);
+    }
   });
+  rows.forEach(row => {
+    let code = row.dataset.code;
+    let collapsed = collapsed_codes.has(code);
+    let dir = row.dataset.dir || "";
+    let in_closed = dir !== "" && (closed[code] || []).some(f => dir === f || dir.startsWith(f + "/"));
+    row.classList.toggle("code-collapsed", collapsed);
+    row.hidden = (collapsed && !row.classList.contains("code-first")) || in_closed;
+  });
+  update_rails(rows);
+}
+// The bracket of an upload runs from its first to its last visible row.
+function update_rails(rows) {
+  let groups = new Map();
+  rows.forEach(row => {
+    row.classList.remove("rail-start", "rail-mid", "rail-end", "rail-single");
+    if (!groups.has(row.dataset.code)) {
+      groups.set(row.dataset.code, []);
+    }
+    if (!row.hidden) {
+      groups.get(row.dataset.code).push(row);
+    }
+  });
+  groups.forEach((visible, code) => {
+    if (collapsed_codes.has(code) && visible.length) {
+      visible[0].classList.add("rail-start");
+      return;
+    }
+    visible.forEach((row, i) => {
+      row.classList.add(visible.length == 1 ? "rail-single" : i == 0 ? "rail-start" : i == visible.length - 1 ? "rail-end" : "rail-mid");
+    });
+  });
+}
+// Open or close a folder; with Alt (or Shift) all its subfolders follow.
+function toggle_folder(el, e) {
+  let row = el.closest(".file-row");
+  let open = !expanded_folders.has(folder_key(row));
+  let targets = [row];
+  if (e && (e.altKey || e.shiftKey)) {
+    targets = targets.concat(Array.from(document.querySelectorAll("#body .folder-row")).filter(r => in_folder(r, row)));
+  }
+  targets.forEach(r => open ? expanded_folders.add(folder_key(r)) : expanded_folders.delete(folder_key(r)));
+  save_expanded_folders();
+  apply_collapsed_codes();
+}
+// A folder's checkbox selects every file in it, including files in closed subfolders.
+// As the first row of a collapsed upload it stands for the whole upload.
+function folder_check_click(e, box) {
+  let row = box.closest(".file-row");
+  let whole = row.classList.contains("code-collapsed");
+  file_checks().forEach(c => {
+    let r = c.closest(".file-row");
+    if (whole ? r.dataset.code === row.dataset.code : in_folder(r, row)) {
+      c.checked = box.checked;
+    }
+  });
+  last_checked = null;
+  update_selection();
 }
 function toggle_code(button) {
   let code = button.closest(".file-row").dataset.code;
@@ -639,12 +814,14 @@ function setup_move_drag() {
       return;
     }
     // A selected row drags the whole selection; otherwise just that row.
-    let box = row.querySelector(".file-check");
-    let ids = box && box.checked ? selected_ids() : [row.dataset.id];
+    let box = row.querySelector(".file-check, .folder-check");
+    let own = row.dataset.ids ? row.dataset.ids.split(",") : [row.dataset.id];
+    let ids = box && box.checked ? selected_ids() : own;
     e.dataTransfer.setData(MOVE_TYPE, ids.join(","));
     e.dataTransfer.effectAllowed = "move";
     let ghost = document.getElementById("drag-ghost");
-    ghost.textContent = ids.length == 1 ? row.querySelector(".file-name").textContent : `${ids.length} files`;
+    let label = row.querySelector(".file-name").textContent;
+    ghost.textContent = ids === own && row.dataset.ids ? `${label} (${ids.length} files)` : ids.length == 1 ? label : `${ids.length} files`;
     e.dataTransfer.setDragImage(ghost, -12, -12);
     hide_preview();
     reload_clear();
@@ -790,4 +967,9 @@ window.addEventListener("load", function() {
   document.getElementById("file-uploader-selector").addEventListener("click", reload_clear);
   document.getElementById("file-uploader-selector").addEventListener("change", file_send);
   document.getElementById("file-uploader-screen-selector").addEventListener("change", file_send);
+  let folder_selector = document.getElementById("folder-uploader-selector");
+  if (folder_selector) {
+    folder_selector.addEventListener("click", reload_clear);
+    folder_selector.addEventListener("change", file_send);
+  }
 });

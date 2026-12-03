@@ -77,6 +77,20 @@
     $rep = str_replace('>', '&gt;', $rep);
     return $rep;
   }
+  // A relative path inside an upload ("dir/sub/name.ext", from a folder upload), made
+  // safe segment by segment. Empty, "." and ".." segments are dropped, so the result
+  // never leaves the upload directory. Returns "" when nothing is left.
+  function safe_rel_path($path) {
+    $parts = array();
+    foreach (explode("/", str_replace("\\", "/", $path)) as $part) {
+      $part = trim($part);
+      if ($part === "" || $part === "." || $part === "..") {
+        continue;
+      }
+      $parts[] = safe_str($part);
+    }
+    return implode("/", array_slice($parts, -32));
+  }
   function unsafe_str($str){
     $rep = str_replace('&#092;', '\\', $str);
     $rep = str_replace('&quot;', '"', $rep);
@@ -116,7 +130,9 @@
     $js_onload .= "setTimeout(() => {location.href = '/';}, 1000);";
     error_page($title, "", $js_onload, "Authentication failed.");
   }
-  function tex_compile($dst_dir, $src, $code, $tag, $remove_src=true) {
+  // $name_prefix: folder of $src inside the upload ("chapter/"), for the record names
+  // of the outputs; the compile itself runs in that folder.
+  function tex_compile($dst_dir, $src, $code, $tag, $remove_src=true, $name_prefix="") {
     $aux = str_replace(".tex", ".aux", $src);
     $dvi = str_replace(".tex", ".dvi", $src);
     $log = str_replace(".tex", ".log", $src);
@@ -132,18 +148,18 @@
       exec("cp {$pdf} /home/nfs1/Nginx/file-uploader/{$dst_dir}/");
     }
     if ($status == 0) {
-      $query = sql_select("SentFiles", "*", "name='{$out}' AND code='{$code}'");
+      $query = sql_select("SentFiles", "*", "name='{$name_prefix}{$out}' AND code='{$code}'");
       if ($query->rowCount() == 0) {
-        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$out}','{$dst_dir}/{$out}','{$code}','{$tag}',0");
+        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$name_prefix}{$out}','{$dst_dir}/{$out}','{$code}','{$tag}',0");
       }
-      $query = sql_select("SentFiles", "*", "name='{$pdf}' AND code='{$code}'");
+      $query = sql_select("SentFiles", "*", "name='{$name_prefix}{$pdf}' AND code='{$code}'");
       if ($query->rowCount() == 0) {
-        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$pdf}','{$dst_dir}/{$pdf}','{$code}','{$tag}',1");
+        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$name_prefix}{$pdf}','{$dst_dir}/{$pdf}','{$code}','{$tag}',1");
       }
     } else {
-      $query = sql_select("SentFiles", "*", "name='{$out}' AND code='{$code}'");
+      $query = sql_select("SentFiles", "*", "name='{$name_prefix}{$out}' AND code='{$code}'");
       if ($query->rowCount() == 0) {
-        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$out}','{$dst_dir}/{$out}','{$code}','{$tag}',1");
+        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$name_prefix}{$out}','{$dst_dir}/{$out}','{$code}','{$tag}',1");
       }
     }
     unset($output);

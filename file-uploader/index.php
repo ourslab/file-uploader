@@ -4,7 +4,7 @@
 
   if (isset($_GET['ajax'])) {
     show_body($files_per_page, $show_trash, $file_tag);
-    echo "<div id='ajax-messages' style='display:none;' data-messages='" . htmlspecialchars(json_encode(array('msg' => $msg, 'warn' => $warn, 'notice' => $notice, 'error' => $error_popups)), ENT_QUOTES, 'UTF-8') . "'></div>";
+    echo "<div id='ajax-messages' style='display:none;' data-messages='" . htmlspecialchars(json_encode(array('msg' => $msg, 'warn' => $warn, 'notice' => $notice, 'error' => $error_popups, 'upload_code' => $upload_code)), ENT_QUOTES, 'UTF-8') . "'></div>";
     exit;
   }
 ?>
@@ -12,6 +12,7 @@
   function icon($name) {
     $paths = array(
       'upload'   => '<path d="M12 16V4m0 0-5 5m5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+      'folder'   => '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5m0-5-2 2m2-2 2 2"/>',
       'image'    => '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
       'images'   => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
       'cake'     => '<path d="M4 20V13a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M2 20h20M4 15c2 1.5 4 1.5 6 0s4-1.5 6 0 4 1.5 4 0"/><path d="M12 11V7m0-4 1 2-1 2-1-2z"/>',
@@ -101,7 +102,7 @@
     </div>
     <div id="file-uploader-screen">
       <label class="overlap">
-        <span class="drop-hint"><?php echo icon('upload'); ?><span>Drop files to upload</span></span>
+        <span class="drop-hint"><?php echo icon('upload'); ?><span>Drop files or folders to upload</span></span>
         <input type="file" id="file-uploader-screen-selector" class="contents" name="files[]" multiple>
       </label>
     </div>
@@ -125,6 +126,12 @@
               <input type="file" id="file-uploader-selector" name="files[]" multiple>
             </label>
           </form>
+        </li>
+        <li>
+          <label class="tb-btn" title="Upload a folder; its subfolders are kept (you can also drop folders on the page)">
+            <?php echo icon('folder'); ?><span>Folder</span>
+            <input type="file" id="folder-uploader-selector" webkitdirectory multiple>
+          </label>
         </li>
         <li class="tb-sep"></li>
         <li>

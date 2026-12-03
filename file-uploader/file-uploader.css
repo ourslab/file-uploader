@@ -31,6 +31,7 @@
   --kind-zip: #8a5cd6;
   --kind-img: #1f9d61;
   --kind-other: #6b7280;
+  --kind-dir: #b7791f;
   --rail: rgb(15 23 42 / 0.28);
 }
 @media (prefers-color-scheme: dark) {
@@ -351,7 +352,8 @@ svg {
   border-radius: var(--radius) var(--radius) 0 0;
 }
 .panel-head input[type="checkbox"],
-.file-check {
+.file-check,
+.folder-check {
   flex: none;
   width: 16px;
   height: 16px;
@@ -594,6 +596,67 @@ svg {
 .kind-tex { background: var(--kind-tex); }
 .kind-zip { background: var(--kind-zip); }
 .kind-img { background: var(--kind-img); }
+
+/* ---------- Folders (folder uploads) ---------- */
+/* Indentation is capped so deep trees keep room for names; each folder row says where
+   it is ("in a/b"), and guide lines show the levels. */
+.file-list {
+  --indent: 18px;
+  --indent-cap: 10;
+  --guide-x: 15px;
+}
+.tree-indent {
+  flex: none;
+  align-self: stretch;
+  width: calc(min(var(--depth), var(--indent-cap)) * var(--indent));
+  margin: -8px -12px -8px 0;
+  /* One line per level, under the chevron of the folder above it. */
+  background: repeating-linear-gradient(to right, transparent 0 var(--guide-x), var(--rail) var(--guide-x) calc(var(--guide-x) + 1px), transparent calc(var(--guide-x) + 1px) var(--indent));
+}
+.folder-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 0;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  background: var(--kind-dir);
+}
+.folder-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.folder-toggle .chevron {
+  width: 13px;
+  height: 13px;
+  stroke-width: 3;
+  transition: transform 0.12s;
+}
+.folder-row.is-open .folder-toggle .chevron {
+  transform: rotate(90deg);
+}
+.folder-toggle:hover {
+  filter: brightness(1.1);
+}
+.folder-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.rail-single .rail-toggle {
+  display: none;
+}
 .file-main {
   flex: 1;
   min-width: 0;
@@ -1008,8 +1071,17 @@ svg {
   .file-row {
     flex-wrap: wrap;
   }
+  .file-list {
+    --indent: 12px;
+    --indent-cap: 4;
+    --guide-x: 11px;
+  }
   .file-main {
-    flex-basis: calc(100% - 60px);
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .file-badge {
+    width: 40px;
   }
   .file-actions {
     width: 100%;

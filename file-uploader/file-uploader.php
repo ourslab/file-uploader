@@ -52,6 +52,15 @@
       array_push($warn, "The upload code is invalid and was ignored.");
     }
   }
+  // The second and later requests of a large (folder) upload continue the same upload.
+  $upload_code = null;
+  if ($code === null && !empty($_POST['upload-code']) && !empty($_FILES['files'])) {
+    $continued = safe_str($_POST['upload-code']);
+    $owner = sql_data(sql_select("SentFiles", "tag", "code='{$continued}'"));
+    if (preg_match('/^[0-9]{14}$/', $continued) && $owner && $owner['tag'] == $file_tag) {
+      $code = $continued;
+    }
+  }
   $show_trash = isset($_GET['trash']);
   if (isset($_GET['background-reset'])) {
     $background_reset_url = get_temp_full_url(null, null, 'background-reset');
@@ -96,6 +105,19 @@
     $js_init .= "is_removable_tag = false;";
   }
   $js_init .= "user_name = \"{$user_name}\";";
+  // Large uploads are split into requests that stay under these PHP limits.
+  function ini_bytes($value) {
+    $value = trim($value);
+    $n = floatval($value);
+    switch (strtolower(substr($value, -1))) {
+      case 'g': $n *= 1024;
+      case 'm': $n *= 1024;
+      case 'k': $n *= 1024;
+    }
+    return intval($n);
+  }
+  $js_init .= "upload_max_files = " . max(1, intval(ini_get('max_file_uploads'))) . ";";
+  $js_init .= "upload_max_bytes = " . ini_bytes(ini_get('post_max_size')) . ";";
   $js_flags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP;
   foreach ($msg as $m) {
     $js_onload .= "add_message(" . json_encode($m, $js_flags) . ");";
