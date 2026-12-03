@@ -40,9 +40,9 @@
       $ary = explode('-', "$code_specified");
       if (count($ary) == 3 || ctype_alnum($ary[0]) || ctype_alnum($ary[1]) || ctype_alnum($ary[2])) {
         $code = $code_specified;
-        $generate_enabled = false;
+        $convert_enabled = false;
         array_push($msg, "The File upload code is manually specified as {$code}.");
-        array_push($notice, ["You cannot generate any file.", ""]);
+        array_push($notice, ["You cannot convert files in this mode.", ""]);
       }
     }
   }

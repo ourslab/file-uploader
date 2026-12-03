@@ -229,10 +229,10 @@
     if (empty($_POST['convert']) || empty($_POST['convert-file'])) {
       return;
     }
-    global $msg, $warn, $error_popups, $conv_errors, $generate_enabled;
+    global $msg, $warn, $error_popups, $conv_errors, $convert_enabled;
     $conv_id = $_POST['convert'];
     $file_id = intval($_POST['convert-file']);
-    if (!$generate_enabled) {
+    if (!$convert_enabled) {
       array_push($warn, "File conversion is disabled.");
       return;
     }

@@ -17,7 +17,8 @@
   $warn = array();
   $error_popups = array();
   $reload_time = intval(sql_data(sql_select("ServerConfig", "*", "name='reload_time'"))['value']);
-  $generate_enabled = intval(sql_data(sql_select("ServerConfig", "*", "name='generate_enabled'"))['value']);
+  // File conversion is always available, except when an upload code is given (?code=).
+  $convert_enabled = true;
   $files_per_page = intval(sql_data(sql_select("ServerConfig", "*", "name='files_per_page'"))['value']);
   $trash_retention_days = 7;
   if ($data = sql_data(sql_select("ServerConfig", "*", "name='trash_retention_days'"))) {

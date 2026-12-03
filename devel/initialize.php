@@ -21,11 +21,6 @@
     include(dirname(__FILE__)."/../maintenance.html");
     exit;
   }
-  if (isset($_GET['gen'])) {
-    $generate_enabled = TRUE;
-  } else if (isset($_GET['nogen'])){
-    $generate_enabled = FALSE;
-  }
   if (isset($_GET['reload'])) {
     $reload_time = intval($_GET['reload']);
   }

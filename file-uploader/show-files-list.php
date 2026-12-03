@@ -295,7 +295,7 @@
     echo "</details>";
   }
   function show_files_list($files_per_page, $show_trash, $file_tag) {
-    global $img_exts, $generate_enabled, $trash_retention_days;
+    global $img_exts, $convert_enabled, $trash_retention_days;
     $active_count = sql_select("SentFiles", "id", "stt=1 and tag='{$file_tag}'")->rowCount();
     $trash_count = sql_select("SentFiles", "id", "stt=0 and tag='{$file_tag}'")->rowCount();
     $days = intval($trash_retention_days);
@@ -307,7 +307,7 @@
     }
     $files_count = $query->rowCount();
     $can_edit = is_removable_file($file_tag);
-    $can_convert = $generate_enabled;
+    $can_convert = $convert_enabled;
     $files_url = get_temp_full_url(null, null, 'trash');
     $trash_url = get_temp_full_url('trash', null, null);
     echo "<section class=\"panel\" data-view=\"" . ($show_trash ? "trash" : "files") . "\">";
@@ -399,7 +399,7 @@
           }
           if (in_array($file_ext, $img_exts)) {
             echo "<button type=\"button\" class=\"btn\" onclick=\"set_background('/file-uploader/{$data['path']}')\">Set bg</button>";
-          } else if ($generate_enabled && $file_ext == "tex") {
+          } else if ($convert_enabled && $file_ext == "tex") {
             echo "<a class=\"btn\" href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a>";
           }
         }

@@ -58,7 +58,7 @@ CREATE TABLE `ServerConfig` (
   `value` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=19 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-INSERT INTO `ServerConfig` VALUES (1,'debug','0'),(2,'https_only','1'),(3,'domain_name','www.momiji.ip-ddns.com'),(4,'domain_only','1'),(5,'ip_address','172.23.72.58'),(6,'ip_only','0'),(7,'public_mode','0'),(8,'default_background_public','/public-background.webp'),(9,'generate_enabled','1'),(10,'files_per_page','25'),(11,'image_extensions','png:jpg:jpeg:tif:jfif:heic:bmp:webp:eps:gif'),(12,'reload_time','10000'),(13,'trash_retention_days','7');
+INSERT INTO `ServerConfig` VALUES (1,'debug','0'),(2,'https_only','1'),(3,'domain_name','www.momiji.ip-ddns.com'),(4,'domain_only','1'),(5,'ip_address','172.23.72.58'),(6,'ip_only','0'),(7,'public_mode','0'),(8,'default_background_public','/public-background.webp'),(10,'files_per_page','25'),(11,'image_extensions','png:jpg:jpeg:tif:jfif:heic:bmp:webp:eps:gif'),(12,'reload_time','10000'),(13,'trash_retention_days','7');
 
 CREATE TABLE `SlackUsers` (
   `id` int NOT NULL AUTO_INCREMENT,
