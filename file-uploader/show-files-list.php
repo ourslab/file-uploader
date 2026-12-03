@@ -23,21 +23,54 @@
       unlink($data['path']);
     }
   }
-  function process_files_zip($zip_tag) {
-    if (!empty($_POST['zip'])) {
-      $zip_code = safe_str($_POST['zip']);
-      $zip_name = "{$zip_code}.zip";
-      $zip_path = "files/{$zip_tag}/{$zip_code}/{$zip_name}";
-      chdir("files/{$zip_tag}/{$zip_code}");
-      exec("rm -rf {$zip_name}");
-      exec("zip {$zip_name} `ls | grep -v {$zip_name}`");
-      chdir("../../../");
-      $query = sql_select("SentFiles", "id", "code='{$zip_code}' and name='{$zip_name}'");
-      if ($data = sql_data($query)) {
-        sql_update("SentFiles", "stt=1", "id={$data['id']}");
-      } else {
-        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'$zip_name','$zip_path','$zip_code','$zip_tag',1");
+  // Pack = zip the active files of one upload (same code), i.e. exactly the rows
+  // that the files list shows in that upload's group.
+  function pack_members($code, $tag) {
+    $zip_name = "{$code}.zip";
+    $members = array();
+    $query = sql_select("SentFiles", "*", "stt=1 AND code='{$code}' AND tag='{$tag}'", "id ASC");
+    while ($data = sql_data($query)) {
+      if ($data['name'] != $zip_name) {
+        $members[] = $data;
       }
+    }
+    return $members;
+  }
+  function process_files_zip($zip_tag) {
+    if (empty($_POST['zip'])) {
+      return;
+    }
+    global $msg, $warn, $error_popups, $conv_errors;
+    $zip_code = safe_str($_POST['zip']);
+    $zip_name = "{$zip_code}.zip";
+    $members = pack_members($zip_code, $zip_tag);
+    if (count($members) == 0) {
+      array_push($warn, "There is no file to pack in this upload.");
+      return;
+    }
+    $dir = dirname($members[0]['path']);
+    $names = array();
+    foreach ($members as $data) {
+      if (dirname($data['path']) == $dir && is_file($data['path'])) {
+        $names[] = escapeshellarg($data['name']);
+      }
+    }
+    $cwd = getcwd();
+    chdir($dir);
+    if (is_file($zip_name)) {
+      unlink($zip_name);
+    }
+    $conv_errors = array();
+    $ok = count($names) > 0 && sh("zip -q " . escapeshellarg($zip_name) . " " . implode(" ", $names));
+    if ($ok) {
+      register_output($dir, $zip_name, $zip_code, $zip_tag);
+    }
+    chdir($cwd);
+    if ($ok) {
+      array_push($msg, "Packed " . plural_files(count($names)) . " into {$zip_name}.");
+    } else {
+      array_push($warn, "Pack failed.");
+      array_push($error_popups, ["Pack failed: {$zip_name}", count($names) == 0 ? "No file of this upload exists on the server." : implode("\n\n", $conv_errors)]);
     }
   }
   function process_files_sent($file_tag, $code) {
@@ -309,42 +342,69 @@
         echo "<p class=\"empty\">No files yet. Drop files anywhere on this page, or use <b>Upload</b>.</p>";
       }
     }
-    echo "<ul class=\"file-list\">";
+    // Group rows by upload (code). Groups are ordered by their newest file.
+    $groups = array();
     while ($data = sql_data($query)) {
-      $file_ext = file_ext_of($data['name']);
-      $kind = file_kind_of($file_ext);
-      $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
-      $meta = "#{$data['id']} &middot; " . code_to_label($data['code']);
-      if ($show_trash && isset($data['purge_in_hours']) && $data['purge_in_hours'] !== null) {
-        $hours = max(0, intval($data['purge_in_hours']));
-        $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
+      $groups[$data['code']][] = $data;
+    }
+    echo "<ul class=\"file-list\">";
+    foreach ($groups as $group_code => $rows) {
+      $zip_name = "{$group_code}.zip";
+      $pack_count = 0;
+      foreach ($rows as $data) {
+        if ($data['name'] != $zip_name) {
+          $pack_count++;
+        }
       }
-      echo "<li class=\"file-row\">";
+      echo "<li class=\"file-group\">";
+      echo "<div class=\"group-head\">";
       if ($can_edit) {
-        echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
+        echo "<input type=\"checkbox\" class=\"group-check\" title=\"Select this upload\" onchange=\"group_check(this)\">";
       }
-      echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
-      echo "<div class=\"file-main\">";
-      echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\">{$data['name']}</a>";
-      echo "<span class=\"file-meta\">{$meta}</span>";
+      echo "<span class=\"group-title\">" . code_to_label($group_code) . "</span>";
+      echo "<span class=\"group-count\">" . plural_files(count($rows)) . "</span>";
+      if (!$show_trash && $pack_count > 0) {
+        echo "<button type=\"button\" class=\"btn btn-small group-pack\" title=\"Zip the highlighted files into {$zip_name}\" onclick=\"zip('{$group_code}')\">Pack " . plural_files($pack_count) . " into ZIP</button>";
+      }
       echo "</div>";
-      echo "<div class=\"file-actions\">";
-      if ($show_trash) {
+      echo "<ul class=\"group-rows\">";
+      foreach ($rows as $data) {
+        $file_ext = file_ext_of($data['name']);
+        $kind = file_kind_of($file_ext);
+        $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
+        $meta = "#{$data['id']}";
+        if ($show_trash && isset($data['purge_in_hours']) && $data['purge_in_hours'] !== null) {
+          $hours = max(0, intval($data['purge_in_hours']));
+          $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
+        }
+        echo "<li class=\"file-row" . ($data['name'] != $zip_name ? " pack-member" : "") . "\">";
         if ($can_edit) {
-          echo "<button type=\"button\" class=\"btn\" onclick=\"files_action('files-restore', [{$data['id']}])\">Restore</button>";
+          echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
         }
-      } else {
-        if ($can_convert) {
-          show_convert_menu($data);
+        echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
+        echo "<div class=\"file-main\">";
+        echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\">{$data['name']}</a>";
+        echo "<span class=\"file-meta\">{$meta}</span>";
+        echo "</div>";
+        echo "<div class=\"file-actions\">";
+        if ($show_trash) {
+          if ($can_edit) {
+            echo "<button type=\"button\" class=\"btn\" onclick=\"files_action('files-restore', [{$data['id']}])\">Restore</button>";
+          }
+        } else {
+          if ($can_convert) {
+            show_convert_menu($data);
+          }
+          if (in_array($file_ext, $img_exts)) {
+            echo "<button type=\"button\" class=\"btn\" onclick=\"set_background('/file-uploader/{$data['path']}')\">Set bg</button>";
+          } else if ($generate_enabled && $file_ext == "tex") {
+            echo "<a class=\"btn\" href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a>";
+          }
         }
-        if (in_array($file_ext, $img_exts)) {
-          echo "<button type=\"button\" class=\"btn\" onclick=\"set_background('/file-uploader/{$data['path']}')\">Set bg</button>";
-        } else if ($generate_enabled && $file_ext == "tex") {
-          echo "<a class=\"btn\" href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a>";
-        }
-        echo "<button type=\"button\" class=\"btn\" title=\"Zip every file of this upload\" onclick=\"zip('{$data['code']}')\">Pack</button>";
+        echo "</div>";
+        echo "</li>";
       }
-      echo "</div>";
+      echo "</ul>";
       echo "</li>";
     }
     echo "</ul>";

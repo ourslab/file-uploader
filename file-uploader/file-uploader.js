@@ -385,6 +385,12 @@ function update_selection() {
   let checks = file_checks();
   let n = checks.filter(c => c.checked).length;
   checks.forEach(c => c.closest(".file-row").classList.toggle("is-selected", c.checked));
+  document.querySelectorAll("#body .group-check").forEach(g => {
+    let members = Array.from(g.closest(".file-group").querySelectorAll(".file-check"));
+    let k = members.filter(c => c.checked).length;
+    g.checked = k > 0 && k == members.length;
+    g.indeterminate = k > 0 && k < members.length;
+  });
   let panel = document.querySelector("#body .panel");
   if (panel) {
     panel.classList.toggle("has-selection", n > 0);
@@ -398,6 +404,10 @@ function update_selection() {
       all.indeterminate = n > 0 && n < checks.length;
     }
   }
+}
+function group_check(box) {
+  box.closest(".file-group").querySelectorAll(".file-check").forEach(c => c.checked = box.checked);
+  update_selection();
 }
 function select_all(box) {
   file_checks().forEach(c => c.checked = box.checked);

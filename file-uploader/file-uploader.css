@@ -434,6 +434,67 @@ svg {
   margin: 0;
   padding: 6px;
 }
+.file-group {
+  margin: 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.file-group:last-child {
+  margin-bottom: 0;
+}
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+  background: var(--surface-hover);
+  font-size: 12px;
+}
+.group-title {
+  font-weight: 700;
+}
+.group-count {
+  color: var(--text-muted);
+}
+.group-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.group-pack {
+  margin-left: auto;
+}
+.btn-small {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.group-rows {
+  list-style: none;
+  margin: 0;
+  padding: 2px 4px;
+}
+/* Hovering Pack shows exactly which files go into the ZIP. */
+.file-group:has(.group-pack:hover),
+.file-group:has(.group-pack:focus-visible) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.file-group:has(.group-pack:hover) .file-row.pack-member,
+.file-group:has(.group-pack:focus-visible) .file-row.pack-member {
+  background: var(--accent-soft);
+}
+.file-group:has(.group-pack:hover) .file-row:not(.pack-member),
+.file-group:has(.group-pack:focus-visible) .file-row:not(.pack-member) {
+  opacity: 0.4;
+}
 .file-row {
   display: flex;
   align-items: center;
