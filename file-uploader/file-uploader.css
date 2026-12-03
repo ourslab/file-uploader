@@ -13,6 +13,8 @@
   --text-muted: #667085;
   --accent: #e07b2f;
   --accent-strong: #c4621a;
+  /* Orange for text: darker on light surfaces, lighter on dark ones. */
+  --accent-text: #a94e0e;
   --accent-soft: rgb(224 123 47 / 0.12);
   --danger: #d1343b;
   --danger-soft: rgb(209 52 59 / 0.10);
@@ -39,6 +41,7 @@
     --border: rgb(255 255 255 / 0.10);
     --text: #e6e9ef;
     --text-muted: #98a2b3;
+    --accent-text: #ffb47e;
     --accent-soft: rgb(224 123 47 / 0.18);
     --danger-soft: rgb(209 52 59 / 0.18);
     --topbar-bg: rgb(22 27 38 / 0.92);
@@ -53,6 +56,7 @@
   --border: rgb(255 255 255 / 0.10);
   --text: #e6e9ef;
   --text-muted: #98a2b3;
+  --accent-text: #ffb47e;
   --accent-soft: rgb(224 123 47 / 0.18);
   --danger-soft: rgb(209 52 59 / 0.18);
   --topbar-bg: rgb(22 27 38 / 0.92);
@@ -71,7 +75,7 @@ body {
   overflow: hidden;
 }
 a {
-  color: var(--accent-strong);
+  color: var(--accent-text);
   text-decoration: none;
   cursor: pointer;
 }
@@ -123,7 +127,7 @@ svg {
   border-color: var(--accent-strong);
 }
 .btn-accent {
-  color: var(--accent-strong);
+  color: var(--accent-text);
   border-color: rgb(224 123 47 / 0.4);
   background: var(--accent-soft);
 }
@@ -286,7 +290,7 @@ svg {
 }
 .tb-btn.is-active {
   background: var(--accent-soft);
-  color: var(--accent-strong);
+  color: var(--accent-text);
 }
 .tb-primary {
   background: var(--accent);
@@ -446,7 +450,7 @@ svg {
 }
 .code-select:hover,
 .code-select:focus-visible {
-  color: var(--accent-strong);
+  color: var(--accent-text);
   text-decoration-style: solid;
 }
 /* Hovering Pack (or an upload date) shows which files belong to that upload. */
@@ -506,7 +510,7 @@ svg {
   white-space: nowrap;
 }
 .file-name:hover {
-  color: var(--accent-strong);
+  color: var(--accent-text);
 }
 .file-meta {
   color: var(--text-muted);
@@ -568,7 +572,7 @@ svg {
 }
 .menu-list > button:hover {
   background: var(--accent-soft);
-  color: var(--accent-strong);
+  color: var(--accent-text);
 }
 .menu-list > button > small {
   display: block;
