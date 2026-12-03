@@ -3,8 +3,10 @@
   // where <tag> is the tag of the upload code (same rule as the file uploader).
   //
   //   GET  ?code=&top_level=&api=state            -> JSON project state
-  //   POST ?code=&top_level=&api=save  file_name, file_data
+  //   POST ?code=&top_level=&api=save  file_name, file_data, rev
   //                                               -> writes the file, compiles, JSON state
+  //   POST ?code=&top_level=&api=store file_name, file_data, rev
+  //                                               -> writes the file only (sendBeacon on leave)
   //   POST ?code=&top_level=&api=compile          -> compiles, JSON state
   function is_removable() {
     global $file_tag, $user_name, $admin;
@@ -71,10 +73,51 @@
       "log" => $log,
     ), $extra);
   }
+  // Write one source file. Each save carries the time of the edit (rev, in ms); a save
+  // older than the one already on disk is ignored, so a request that arrives late
+  // (e.g. a slow request overtaken by the one sent when leaving the page) cannot put
+  // older text back.
+  function editor_write($file_name, $file_data, $rev) {
+    global $code, $file_tag, $dir_name;
+    $disk = "../file-uploader/{$dir_name}";
+    if (!is_dir($disk)) {
+      mkdir($disk, 0755, true);
+    }
+    $lock = fopen("{$disk}/.editor-write.lock", "c");
+    flock($lock, LOCK_EX);
+    $revs_path = "{$disk}/.editor-revs.json";
+    $revs = is_file($revs_path) ? json_decode(file_get_contents($revs_path), true) : null;
+    if (!is_array($revs)) {
+      $revs = array();
+    }
+    $written = false;
+    if ($rev <= 0 || !isset($revs[$file_name]) || $rev >= $revs[$file_name]) {
+      file_put_contents("{$disk}/{$file_name}", $file_data);
+      if ($rev > 0) {
+        $revs[$file_name] = $rev;
+        file_put_contents($revs_path, json_encode($revs));
+      }
+      $written = true;
+    }
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    $file_path = "{$dir_name}/{$file_name}";
+    $query = sql_select("SentFiles", "id", "code='{$code}' AND tag='{$file_tag}' AND name='{$file_name}'");
+    if ($data = sql_data($query)) {
+      sql_update("SentFiles", "stt=1", "id={$data['id']}");
+    } else {
+      sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_name}','{$file_path}','{$code}','{$file_tag}',1");
+    }
+    return $written;
+  }
+  // One compile at a time per project: two TeX runs in the same directory would
+  // overwrite each other's .aux/.pdf.
   function editor_compile() {
     global $code, $file_tag, $top_level, $dir_name, $img_dir, $img_exts;
     $cwd = getcwd();
     chdir("../file-uploader/{$dir_name}");
+    $compile_lock = fopen(".editor-compile.lock", "c");
+    flock($compile_lock, LOCK_EX);
     // Images are referenced as <img_dir>/<name>; link them there during the compile.
     exec("mkdir -p " . escapeshellarg($img_dir));
     chdir($img_dir);
@@ -90,6 +133,8 @@
     $pdf_name = pathinfo($top_level, PATHINFO_FILENAME) . ".pdf";
     clearstatcache();
     $pdf_made = is_file($pdf_name) && filemtime($pdf_name) >= $started - 1;
+    flock($compile_lock, LOCK_UN);
+    fclose($compile_lock);
     chdir($cwd);
     return array("compiled" => true, "error" => $result_code != 0 || !$pdf_made, "pdf_updated" => $pdf_made);
   }
@@ -129,27 +174,28 @@
   if ($api == "state") {
     json_out(editor_state());
   }
-  if ($api == "save" || $api == "compile") {
+  if ($api == "save" || $api == "compile" || $api == "store") {
+    // Finish the save/compile even if the browser goes away (page closed, request
+    // aborted); otherwise PHP may stop half way and leave outputs unrecorded.
+    ignore_user_abort(true);
+    set_time_limit(600);
     if (!is_removable()) {
       json_out(editor_state(array("compiled" => false, "error" => true, "message" => "This project belongs to another user; it is read-only.")));
     }
-    if ($api == "save" && !empty($_POST['file_name'])) {
+    $written = null;
+    if ($api != "compile" && !empty($_POST['file_name'])) {
       $file_name = safe_str($_POST['file_name']);
-      if (preg_match('#[/\\\\]#', $file_name) || $file_name == "." || $file_name == "..") {
-        json_out(editor_state(array("compiled" => false, "error" => true, "message" => "Invalid file name.")));
+      if (preg_match('#[/\\\\]#', $file_name) || $file_name == "." || $file_name == ".." || $file_name[0] == ".") {
+        json_out(array("error" => true, "message" => "Invalid file name."));
       }
       $file_data = str_replace("\r", "\n", str_replace("\r\n", "\n", $_POST['file_data']));
-      exec("mkdir -p " . escapeshellarg("../file-uploader/{$dir_name}"));
-      file_put_contents("../file-uploader/{$dir_name}/{$file_name}", $file_data);
-      $file_path = "{$dir_name}/{$file_name}";
-      $query = sql_select("SentFiles", "id", "code='{$code}' AND tag='{$file_tag}' AND name='{$file_name}'");
-      if ($data = sql_data($query)) {
-        sql_update("SentFiles", "stt=1", "id={$data['id']}");
-      } else {
-        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_name}','{$file_path}','{$code}','{$file_tag}',1");
-      }
+      $written = editor_write($file_name, $file_data, isset($_POST['rev']) ? intval($_POST['rev']) : 0);
     }
-    json_out(editor_state(editor_compile()));
+    if ($api == "store") {
+      // Save only (sent with navigator.sendBeacon when leaving the page): no compile.
+      json_out(array("saved" => true, "written" => $written));
+    }
+    json_out(editor_state(array_merge(editor_compile(), array("written" => $written))));
   }
 
   $js_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP;

@@ -32,7 +32,7 @@
         <button type="button" id="compile" class="btn btn-primary" title="Save and compile (Ctrl+S)">
           <span class="status-dot"></span><span id="compile-label">Compile</span>
         </button>
-        <label class="switch" title="Compile automatically 1 second after you stop typing">
+        <label class="switch" title="Save and compile 2 seconds after you stop typing. Off: only save.">
           <input type="checkbox" id="auto-compile"><span>Auto</span>
         </label>
         <span id="status" class="status"></span>
@@ -52,6 +52,10 @@
           <span id="editor-file"></span>
           <span id="dirty" class="dirty" hidden>unsaved</span>
           <span id="readonly" class="readonly" hidden>read-only</span>
+        </div>
+        <div id="recovery" class="recovery" hidden>
+          <span id="recovery-text"></span>
+          <button type="button" id="recovery-discard" class="link-btn">Discard and use the saved file</button>
         </div>
         <div id="editor-host"><textarea id="editor" spellcheck="false"></textarea></div>
       </section>

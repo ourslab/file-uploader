@@ -1,5 +1,11 @@
 // LaTeX editor: one window with files | editor | PDF / log.
-// Talks to latex-editor.php (?api=state|save|compile); the PDF pane is pdf-pane.mjs.
+// Talks to latex-editor.php (?api=state|save|compile|store); the PDF pane is pdf-pane.mjs.
+//
+// Saving: every edit goes to a localStorage draft right away. Nothing is sent while
+// typing; after IDLE_MS without input the file is saved on the server and compiled
+// (or only saved when Auto is off). When the page is left, unsaved text is sent with
+// navigator.sendBeacon; if that does not arrive, the draft is offered back next time.
+const IDLE_MS = 2000;
 let editor = {
   code: "",
   tag: "",
@@ -11,9 +17,13 @@ let editor = {
   files: [],
   writable: true,
   dirty: false,
+  edit_seq: 0,         // increases on every edit
+  edited_at: 0,        // time of the last edit (ms); sent as the save revision
+  beacon_seq: -1,      // edit_seq already sent with sendBeacon
   compiling: false,
   pending: false,
-  auto_timer: null,
+  idle_timer: null,
+  draft_timer: null,
   pdf_mtime: null,
   uploader_loads: 0,
 };
@@ -29,6 +39,14 @@ function store_get(key, fallback) {
 function store_set(key, value) {
   try {
     localStorage.setItem("latex-editor:" + key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function store_remove(key) {
+  try {
+    localStorage.removeItem("latex-editor:" + key);
   } catch (e) {}
 }
 function api_url(api) {
@@ -36,6 +54,9 @@ function api_url(api) {
 }
 function $(id) {
   return document.getElementById(id);
+}
+function clock() {
+  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 // ---- Editor text ----
@@ -54,12 +75,45 @@ function set_text(text) {
 function set_dirty(dirty) {
   editor.dirty = dirty;
   $("dirty").hidden = !dirty;
+  if (!dirty) {
+    // Saved (or reverted): the restored draft is no longer something to undo.
+    $("recovery").hidden = true;
+  }
 }
+
+// ---- Drafts (localStorage) ----
+function draft_key(name) {
+  return `draft:${editor.code}:${editor.tag}:${name}`;
+}
+function write_draft() {
+  clearTimeout(editor.draft_timer);
+  if (editor.current_file && editor.dirty) {
+    store_set(draft_key(editor.current_file), { text: get_text(), edited_at: editor.edited_at });
+  }
+}
+// Drop the draft once the server has exactly this text.
+function clear_draft(name, text) {
+  let draft = store_get(draft_key(name), null);
+  if (draft && draft.text === text) {
+    store_remove(draft_key(name));
+  }
+}
+
 function on_edit() {
+  editor.edit_seq++;
+  editor.edited_at = Date.now();
   set_dirty(true);
+  clearTimeout(editor.draft_timer);
+  editor.draft_timer = setTimeout(write_draft, 300);
+  clearTimeout(editor.idle_timer);
+  editor.idle_timer = setTimeout(on_idle, IDLE_MS);
+}
+function on_idle() {
+  write_draft();
   if ($("auto-compile").checked) {
-    clearTimeout(editor.auto_timer);
-    editor.auto_timer = setTimeout(compile, 1000);
+    compile();
+  } else {
+    store_now();
   }
 }
 function setup_editor() {
@@ -112,15 +166,77 @@ function jump_to_line(line) {
   }
 }
 
+// ---- Saving ----
+function save_form(name, text, rev) {
+  let form = new FormData();
+  form.set("file_name", name);
+  form.set("file_data", text);
+  form.set("rev", String(rev || Date.now()));
+  return form;
+}
+// Save the current file without compiling.
+async function store_now() {
+  clearTimeout(editor.idle_timer);
+  if (!editor.dirty || !editor.current_file || !editor.writable) {
+    return;
+  }
+  let name = editor.current_file;
+  let text = get_text();
+  write_draft();
+  set_status("saving", "");
+  try {
+    let res = await fetch(api_url("store"), { method: "POST", body: save_form(name, text, editor.edited_at) });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    }
+    clear_draft(name, text);
+    if (editor.current_file === name && get_text() === text) {
+      set_dirty(false);
+    }
+    set_status(null, `Saved · ${clock()}`);
+  } catch (e) {
+    set_status("error", "Not saved (kept in this browser): " + e.message);
+  }
+}
+// Leaving the page: hand unsaved text to the browser to deliver after the page is gone.
+function flush_on_leave() {
+  if (!editor.dirty || !editor.current_file || !editor.writable) {
+    return true;
+  }
+  write_draft();
+  if (editor.beacon_seq === editor.edit_seq) {
+    return true;
+  }
+  let sent = navigator.sendBeacon && navigator.sendBeacon(api_url("store"), save_form(editor.current_file, get_text(), editor.edited_at));
+  if (sent) {
+    editor.beacon_seq = editor.edit_seq;
+  }
+  return !!sent;
+}
+
 // ---- Files ----
+function show_recovery(name, draft, server_text) {
+  let bar = $("recovery");
+  let when = new Date(draft.edited_at || Date.now()).toLocaleString();
+  $("recovery-text").textContent = `Restored unsaved changes to ${name} from ${when}.`;
+  bar.hidden = false;
+  $("recovery-discard").onclick = () => {
+    store_remove(draft_key(name));
+    if (editor.current_file === name) {
+      set_text(server_text);
+    }
+    bar.hidden = true;
+  };
+}
 async function open_file(name, line=null) {
   if (name === editor.current_file) {
     jump_to_line(line);
     return;
   }
   if (editor.dirty) {
-    await compile();
+    await store_now();
   }
+  $("recovery").hidden = true;
   let file = editor.files.find(f => f.name === name);
   let text = "";
   if (file) {
@@ -128,7 +244,21 @@ async function open_file(name, line=null) {
     text = res.ok ? await res.text() : "";
   }
   editor.current_file = name;
-  set_text(text);
+  let draft = store_get(draft_key(name), null);
+  if (draft && draft.text !== text) {
+    // Changes that never reached the server (page closed, connection lost).
+    set_text(draft.text);
+    set_dirty(true);
+    editor.edited_at = draft.edited_at || Date.now();
+    show_recovery(name, draft, text);
+    clearTimeout(editor.idle_timer);
+    editor.idle_timer = setTimeout(on_idle, IDLE_MS);
+  } else {
+    if (draft) {
+      store_remove(draft_key(name));
+    }
+    set_text(text);
+  }
   $("editor-file").textContent = name;
   store_set(`file:${editor.code}:${editor.top_level}`, name);
   render_files();
@@ -145,11 +275,12 @@ function new_file() {
   }
   (async () => {
     if (editor.dirty) {
-      await compile();
+      await store_now();
     }
     editor.current_file = name;
     set_text("");
     set_dirty(true);
+    editor.edited_at = Date.now();
     $("editor-file").textContent = name;
     await compile();
   })();
@@ -190,7 +321,7 @@ function render_files() {
 }
 
 // ---- State from the server ----
-function apply_state(state) {
+function apply_files(state) {
   editor.files = state.files || [];
   editor.writable = !!state.writable;
   $("readonly").hidden = editor.writable;
@@ -201,6 +332,8 @@ function apply_state(state) {
   }
   $("compile").disabled = !editor.writable;
   render_files();
+}
+function apply_output(state) {
   render_log(state.log ? state.log.text : "");
   if (state.pdf) {
     $("pdf-open").href = state.pdf.url;
@@ -220,65 +353,76 @@ function show_pdf(url) {
 async function load_state() {
   let res = await fetch(api_url("state"), { cache: "no-store" });
   let state = await res.json();
-  apply_state(state);
+  apply_files(state);
+  apply_output(state);
   return state;
 }
 
 // ---- Compile ----
 function set_status(kind, text) {
   let button = $("compile");
-  button.classList.remove("is-compiling", "is-ok", "is-error");
+  button.classList.remove("is-compiling", "is-saving", "is-ok", "is-error");
   if (kind) {
     button.classList.add("is-" + kind);
   }
-  $("compile-label").textContent = kind == "compiling" ? "Compiling..." : "Compile";
+  $("compile-label").textContent = kind == "compiling" ? "Compiling..." : kind == "saving" ? "Saving..." : "Compile";
   $("status").textContent = text || "";
   $("status").className = "status" + (kind ? " status-" + kind : "");
 }
 async function compile() {
-  clearTimeout(editor.auto_timer);
+  clearTimeout(editor.idle_timer);
   if (!editor.writable) {
     return;
   }
+  write_draft();
   if (editor.compiling) {
     editor.pending = true;
     return;
   }
   editor.compiling = true;
   set_status("compiling", "");
-  let form = new FormData();
-  let api = "compile";
-  if (editor.current_file) {
-    api = "save";
-    form.set("file_name", editor.current_file);
-    form.set("file_data", get_text());
-  }
-  let saved_text = get_text();
+  let seq = editor.edit_seq;
+  let name = editor.current_file;
+  let text = get_text();
+  let send_text = editor.dirty && name;
   try {
-    let res = await fetch(api_url(api), { method: "POST", body: form });
+    let res = await fetch(api_url(send_text ? "save" : "compile"), {
+      method: "POST",
+      body: send_text ? save_form(name, text, editor.edited_at) : new FormData(),
+    });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} ${res.statusText}`);
     }
     let state = await res.json();
-    if (get_text() === saved_text) {
-      set_dirty(false);
+    if (send_text) {
+      clear_draft(name, text);
+      if (editor.current_file === name && get_text() === text) {
+        set_dirty(false);
+      }
     }
-    apply_state(state);
+    apply_files(state);
+    // Typed again while compiling: this PDF is already out of date and another compile
+    // follows, so skip reloading the preview now.
+    let superseded = editor.edit_seq !== seq && $("auto-compile").checked;
+    if (superseded) {
+      set_status(null, "Changes pending...");
+      return;
+    }
+    apply_output(state);
     let issues = parse_log(state.log ? state.log.text : "");
     let errors = issues.filter(i => i.type === "error").length;
-    let time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     if (state.message) {
       set_status("error", state.message);
     } else if (state.error) {
-      set_status("error", errors ? `${errors} error${errors > 1 ? "s" : ""} · ${time}` : `Compile failed · ${time}`);
+      set_status("error", errors ? `${errors} error${errors > 1 ? "s" : ""} · ${clock()}` : `Compile failed · ${clock()}`);
       if (!state.pdf_updated) {
         show_tab("log");
       }
     } else {
-      set_status("ok", `Compiled · ${time}`);
+      set_status("ok", `Saved and compiled · ${clock()}`);
     }
   } catch (e) {
-    set_status("error", "Could not reach the server: " + e.message);
+    set_status("error", "Not saved (kept in this browser): " + e.message);
   } finally {
     editor.compiling = false;
     if (editor.pending) {
@@ -440,8 +584,17 @@ window.addEventListener("load", async function() {
       compile();
     }
   });
+  // Leaving the page: send unsaved text with sendBeacon (also when the tab is hidden,
+  // which is often the last event on mobile). Only ask the user to stay if that fails;
+  // the localStorage draft is restored on the next visit either way.
+  window.addEventListener("pagehide", flush_on_leave);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      flush_on_leave();
+    }
+  });
   window.addEventListener("beforeunload", e => {
-    if (editor.dirty) {
+    if (!flush_on_leave()) {
       e.preventDefault();
       e.returnValue = "";
     }
