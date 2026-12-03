@@ -307,6 +307,7 @@ function update_body_html(html) {
     ajaxMessages.remove();
   }
   
+  hide_preview();
   document.getElementById("body").innerHTML = doc.body.innerHTML;
   last_checked = null;
   
@@ -542,7 +543,69 @@ function birthday_edit(name, date, favorite, remove=false, editdate=true) {
     }
   }
 }
+// ---- Image preview on hover ----
+let preview_timer = null;
+let preview_target = null;
+function place_preview(x, y) {
+  let box = document.getElementById("preview");
+  let w = box.offsetWidth, h = box.offsetHeight, gap = 18;
+  let left = x + gap + w > window.innerWidth - 8 ? x - gap - w : x + gap;
+  let top = Math.min(Math.max(8, y - h / 2), window.innerHeight - h - 8);
+  box.style.left = Math.max(8, left) + "px";
+  box.style.top = top + "px";
+}
+function show_preview(target, x, y) {
+  let box = document.getElementById("preview");
+  let img = box.querySelector("img");
+  box.querySelector("span").textContent = "Loading...";
+  box.classList.add("is-loading", "is-visible");
+  img.onload = function() {
+    if (preview_target !== target) {
+      return;
+    }
+    box.classList.remove("is-loading");
+    box.querySelector("span").textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
+    place_preview(x, y);
+  };
+  img.onerror = function() {
+    box.querySelector("span").textContent = "Preview unavailable";
+    box.classList.remove("is-loading");
+  };
+  img.src = target.dataset.preview;
+  place_preview(x, y);
+}
+function hide_preview() {
+  clearTimeout(preview_timer);
+  preview_target = null;
+  let box = document.getElementById("preview");
+  box.classList.remove("is-visible");
+  box.querySelector("img").removeAttribute("src");
+}
+function setup_preview() {
+  let last_x = 0, last_y = 0;
+  document.addEventListener("mouseover", function(e) {
+    let target = e.target.closest ? e.target.closest("[data-preview]") : null;
+    if (target === preview_target) {
+      return;
+    }
+    hide_preview();
+    if (target) {
+      preview_target = target;
+      preview_timer = setTimeout(() => show_preview(target, last_x, last_y), 200);
+    }
+  });
+  document.addEventListener("mousemove", function(e) {
+    last_x = e.clientX;
+    last_y = e.clientY;
+    if (preview_target && document.getElementById("preview").classList.contains("is-visible")) {
+      place_preview(last_x, last_y);
+    }
+  });
+  document.getElementById("body").addEventListener("scroll", hide_preview);
+}
+
 window.addEventListener("load", function() {
+  setup_preview();
   // Only one convert menu open at a time; clicking elsewhere closes it.
   document.addEventListener("click", function(e) {
     document.querySelectorAll("#body details.menu[open]").forEach(menu => {

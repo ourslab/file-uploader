@@ -755,6 +755,43 @@ svg {
   to { opacity: 1; transform: none; }
 }
 
+/* ---------- Image preview ---------- */
+#preview {
+  position: fixed;
+  z-index: 960;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+#preview.is-visible {
+  display: flex;
+}
+#preview img {
+  display: block;
+  max-width: min(420px, 60vw);
+  max-height: min(420px, 70vh);
+  border-radius: 6px;
+  background:
+    repeating-conic-gradient(rgb(128 128 128 / 0.15) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+#preview.is-loading img {
+  display: none;
+}
+#preview span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.file-name[data-preview] {
+  cursor: zoom-in;
+}
+
 /* ---------- Busy indicator ---------- */
 #busy {
   position: fixed;

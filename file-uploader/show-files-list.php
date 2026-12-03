@@ -383,7 +383,9 @@
         }
         echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
         echo "<div class=\"file-main\">";
-        echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\">{$data['name']}</a>";
+        // Browsers cannot show tif/heic/eps, so only these get a hover preview.
+        $preview = in_array($file_ext, ["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "svg", "avif"]) ? " data-preview=\"/file-uploader/{$data['path']}\"" : "";
+        echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\"{$preview}>{$data['name']}</a>";
         echo "<span class=\"file-meta\">{$meta}</span>";
         echo "</div>";
         echo "<div class=\"file-actions\">";
