@@ -74,40 +74,57 @@ function copy_error_popup() {
     navigator.clipboard.writeText(text);
   }
 }
-function add_notice(str, img, tried) {
-  let color = ["rgb(250 50 100 / 0.7)", "rgb(250 250 50 / 0.7)"];
-  let notice = document.getElementById("notice");
-  let info = document.getElementById("info").children[0];
-  notice.onclick = function() {
-    notice.style["display"] = "none"; 
-    notice_cancel = true;
-  };
+// Notices (e.g. birthdays) appear one after another as a card in the middle of the
+// page: the page dims, the card fades in, stays a few seconds and fades out. Click
+// anywhere to close it; the text also stays in the messages at the bottom.
+let notice_queue = [];
+let notice_showing = false;
+function add_notice(str, img, tried=0) {
   if (tried == 0) {
     add_info(str, "notice");
   }
-  if (notice_cancel == false) {
-    if (notice_event != null) {
-      setTimeout(() => {add_notice(str, img, tried + 1);}, 500);
-    } else {
-      notice.style.display = "block";
-      if (img != "") {
-        notice.children[0].innerHTML = "<ul><li><img></li><li>"+str+'</li><li><img></li></ul>';
-        notice.children[0].children[0].children[0].children[0].src = img;
-        notice.children[0].children[0].children[2].children[0].src = img;
-      } else {
-        notice.children[0].innerHTML = str;
-      }
-      notice.children[0].style['backgroundColor'] = color[0];
-      notice_event = setTimeout(() => {notice.children[0].style['backgroundColor'] = color[1];}, 400);
-      notice_event = setTimeout(() => {notice.children[0].style['backgroundColor'] = color[0];}, 800);
-      notice_event = setTimeout(() => {notice.children[0].style['backgroundColor'] = color[1];}, 1200);
-      notice_event = setTimeout(() => {notice_event = null;}, 2000);
-      if (notice_hidden != null) {
-        clearTimeout(notice_hidden);
-      }
-      notice_hidden = setTimeout(() => {notice.style.display = "none";}, 1600);
-    }
+  if (embed_mode || notice_cancel) {
+    return;
   }
+  notice_queue.push([str, img]);
+  if (!notice_showing) {
+    show_next_notice();
+  }
+}
+function show_next_notice() {
+  let notice = document.getElementById("notice");
+  let next = notice_queue.shift();
+  if (!notice || !next) {
+    notice_showing = false;
+    return;
+  }
+  notice_showing = true;
+  let [str, img] = next;
+  let card = notice.children[0];
+  card.innerHTML = "";
+  if (img) {
+    let pic = document.createElement("img");
+    pic.src = img;
+    pic.alt = "";
+    card.appendChild(pic);
+  }
+  let text = document.createElement("span");
+  text.innerHTML = str;
+  card.appendChild(text);
+  let close = () => {
+    clearTimeout(notice_hidden);
+    notice.onclick = null;
+    notice.classList.remove("is-visible");
+    // Wait for the fade-out before the next one.
+    setTimeout(() => {
+      notice.style.display = "none";
+      show_next_notice();
+    }, 450);
+  };
+  notice.onclick = close;
+  notice.style.display = "flex";
+  requestAnimationFrame(() => requestAnimationFrame(() => notice.classList.add("is-visible")));
+  notice_hidden = setTimeout(close, 3500);
 }
 function reload_clear(e=null) {
   if (reload_event) {
