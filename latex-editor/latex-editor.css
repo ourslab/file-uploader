@@ -280,6 +280,20 @@ button {
 .file-icon {
   font-size: 12px;
 }
+.file.kind-dir a {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.dir-chevron {
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+  color: var(--text-muted);
+  transition: transform 0.12s;
+}
+.file.kind-dir.is-open .dir-chevron {
+  transform: rotate(90deg);
+}
 .main-tag {
   padding: 1px 6px;
   border-radius: 999px;

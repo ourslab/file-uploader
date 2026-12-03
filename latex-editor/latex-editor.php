@@ -36,7 +36,9 @@
   function editor_state($extra=array()) {
     global $code, $file_tag, $top_level, $dir_name;
     $base_url = "/file-uploader/{$dir_name}";
-    $stem = pathinfo($top_level, PATHINFO_FILENAME);
+    // The main file may be in a folder ("thesis/main.tex"); its outputs are next to it.
+    $folder = top_level_folder();
+    $stem = $folder . pathinfo($top_level, PATHINFO_FILENAME);
     $out_name = "{$stem}.out.txt";
     $pdf_name = "{$stem}.pdf";
     $files = array();
@@ -92,6 +94,9 @@
     }
     $written = false;
     if ($rev <= 0 || !isset($revs[$file_name]) || $rev >= $revs[$file_name]) {
+      if (!is_dir(dirname("{$disk}/{$file_name}"))) {
+        mkdir(dirname("{$disk}/{$file_name}"), 0755, true);
+      }
       file_put_contents("{$disk}/{$file_name}", $file_data);
       if ($rev > 0) {
         $revs[$file_name] = $rev;
@@ -118,25 +123,57 @@
     chdir("../file-uploader/{$dir_name}");
     $compile_lock = fopen(".editor-compile.lock", "c");
     flock($compile_lock, LOCK_EX);
-    // Images are referenced as <img_dir>/<name>; link them there during the compile.
-    exec("mkdir -p " . escapeshellarg($img_dir));
-    chdir($img_dir);
-    foreach ($img_exts as $ext) {
-      if (glob("../*.{$ext}")) {
-        exec("ln -sf ../*.{$ext} .");
+    // TeX runs in the folder of the main file.
+    $folder = top_level_folder();
+    if ($folder !== "") {
+      chdir($folder);
+    }
+    $main = substr($top_level, strlen($folder));
+    // Images uploaded next to the main file are referenced as <img_dir>/<name>; link
+    // them there during the compile. Only when there is no such folder already: a
+    // project uploaded as a folder has its real <img_dir>, which must not be touched.
+    $linked_img_dir = !file_exists($img_dir);
+    if (!$linked_img_dir && is_dir($img_dir) && !is_link($img_dir)) {
+      // Left over from an interrupted compile: nothing but links. Rebuild it.
+      $linked_img_dir = true;
+      foreach (array_diff(scandir($img_dir), array(".", "..")) as $entry) {
+        if (!is_link("{$img_dir}/{$entry}")) {
+          $linked_img_dir = false;
+          break;
+        }
+      }
+      if ($linked_img_dir) {
+        exec("rm -rf " . escapeshellarg($img_dir));
       }
     }
-    chdir("../");
+    if ($linked_img_dir) {
+      mkdir($img_dir, 0755);
+      chdir($img_dir);
+      foreach ($img_exts as $ext) {
+        if (glob("../*.{$ext}")) {
+          exec("ln -sf ../*.{$ext} .");
+        }
+      }
+      chdir("../");
+    }
     $started = time();
-    $result_code = tex_compile($dir_name, $top_level, $code, $file_tag, false);
-    exec("rm -rf " . escapeshellarg($img_dir));
-    $pdf_name = pathinfo($top_level, PATHINFO_FILENAME) . ".pdf";
+    $result_code = tex_compile($dir_name . ($folder === "" ? "" : "/" . rtrim($folder, "/")), $main, $code, $file_tag, false, $folder);
+    if ($linked_img_dir) {
+      exec("rm -rf " . escapeshellarg($img_dir));
+    }
+    $pdf_name = pathinfo($main, PATHINFO_FILENAME) . ".pdf";
     clearstatcache();
     $pdf_made = is_file($pdf_name) && filemtime($pdf_name) >= $started - 1;
     flock($compile_lock, LOCK_UN);
     fclose($compile_lock);
     chdir($cwd);
     return array("compiled" => true, "error" => $result_code != 0 || !$pdf_made, "pdf_updated" => $pdf_made);
+  }
+  // "thesis/" for top_level "thesis/main.tex", "" for a main file at the top.
+  function top_level_folder() {
+    global $top_level;
+    $pos = strrpos($top_level, "/");
+    return $pos === false ? "" : substr($top_level, 0, $pos + 1);
   }
   function json_out($data) {
     header("Content-Type: application/json; charset=utf-8");
@@ -159,14 +196,17 @@
   } else {
     redirect("/", 301);
   }
-  if (!empty($_GET['top_level'])) {
-    $top_level = safe_str($_GET['top_level']);
+  if (!empty($_GET['top_level']) && safe_rel_path($_GET['top_level']) !== "") {
+    $top_level = safe_rel_path($_GET['top_level']);
   } else {
     redirect("/", 301);
   }
   $img_dir = "fig";
   if (!empty($_GET['img_dir'])) {
     $img_dir = str_replace(array("/", "\\", ".."), "", safe_str($_GET['img_dir']));
+  }
+  if ($img_dir === "" || $img_dir === ".") {
+    $img_dir = "fig";
   }
   $dir_name = "files/{$file_tag}/{$code}";
 
@@ -184,8 +224,9 @@
     }
     $written = null;
     if ($api != "compile" && !empty($_POST['file_name'])) {
-      $file_name = safe_str($_POST['file_name']);
-      if (preg_match('#[/\\\\]#', $file_name) || $file_name == "." || $file_name == ".." || $file_name[0] == ".") {
+      // May be inside a folder of the project ("chapters/intro.tex").
+      $file_name = safe_rel_path($_POST['file_name']);
+      if ($file_name === "" || $file_name[0] == "." || strpos($file_name, "/.") !== false) {
         json_out(array("error" => true, "message" => "Invalid file name."));
       }
       $file_data = str_replace("\r", "\n", str_replace("\r\n", "\n", $_POST['file_data']));

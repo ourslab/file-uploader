@@ -265,7 +265,7 @@ async function open_file(name, line=null) {
   jump_to_line(line);
 }
 function new_file() {
-  let name = prompt("New file name (e.g. chapter1.tex)");
+  let name = prompt("New file name (e.g. chapter1.tex, or chapters/intro.tex for a folder)");
   if (!name) {
     return;
   }
@@ -285,39 +285,80 @@ function new_file() {
     await compile();
   })();
 }
+// Files as a tree: names of files in folders contain "/" ("chapters/intro.tex").
+// Folders are open unless closed here (remembered per browser).
 function render_files() {
   let list = $("file-list");
   list.innerHTML = "";
   let icons = { text: "📄", image: "🖼", binary: "📦" };
-  let sorted = editor.files.slice().sort((a, b) => {
-    let rank = f => (f.name === editor.top_level ? 0 : f.kind === "text" ? 1 : f.kind === "image" ? 2 : 3);
-    return rank(a) - rank(b) || a.name.localeCompare(b.name);
-  });
-  for (let f of sorted) {
-    let li = document.createElement("li");
-    li.className = "file kind-" + f.kind + (f.name === editor.current_file ? " is-active" : "");
-    let a = document.createElement("a");
-    a.textContent = f.name;
-    a.title = f.kind === "text" ? "Open in the editor" : "Open in a new tab";
-    if (f.kind === "text") {
-      a.onclick = () => open_file(f.name);
-    } else {
-      a.href = f.url;
-      a.target = "_blank";
+  let closed = new Set(store_get(`closed:${editor.code}`, []));
+  let root = { dirs: new Map(), files: [] };
+  for (let f of editor.files) {
+    let parts = f.name.split("/");
+    let node = root;
+    for (let part of parts.slice(0, -1)) {
+      if (!node.dirs.has(part)) {
+        node.dirs.set(part, { dirs: new Map(), files: [] });
+      }
+      node = node.dirs.get(part);
     }
-    let icon = document.createElement("span");
-    icon.className = "file-icon";
-    icon.textContent = icons[f.kind] || "📄";
-    li.appendChild(icon);
-    li.appendChild(a);
-    if (f.name === editor.top_level) {
-      let tag = document.createElement("span");
-      tag.className = "main-tag";
-      tag.textContent = "main";
-      li.appendChild(tag);
-    }
-    list.appendChild(li);
+    node.files.push(Object.assign({ base: parts[parts.length - 1] }, f));
   }
+  let rank = f => (f.name === editor.top_level ? 0 : f.kind === "text" ? 1 : f.kind === "image" ? 2 : 3);
+  let indent = (li, depth) => li.style.paddingLeft = (8 + Math.min(depth, 6) * 14) + "px";
+  let emit = (node, path, depth) => {
+    for (let name of Array.from(node.dirs.keys()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+      let full = path ? `${path}/${name}` : name;
+      let open = !closed.has(full);
+      let li = document.createElement("li");
+      li.className = "file kind-dir" + (open ? " is-open" : "");
+      indent(li, depth);
+      let a = document.createElement("a");
+      a.textContent = name + "/";
+      a.title = full + "/";
+      a.onclick = () => {
+        open ? closed.add(full) : closed.delete(full);
+        store_set(`closed:${editor.code}`, Array.from(closed));
+        render_files();
+      };
+      let icon = document.createElement("span");
+      icon.className = "file-icon dir-chevron";
+      icon.textContent = "▸";
+      li.appendChild(icon);
+      li.appendChild(a);
+      list.appendChild(li);
+      if (open) {
+        emit(node.dirs.get(name), full, depth + 1);
+      }
+    }
+    for (let f of node.files.sort((a, b) => rank(a) - rank(b) || a.base.localeCompare(b.base, undefined, { numeric: true }))) {
+      let li = document.createElement("li");
+      li.className = "file kind-" + f.kind + (f.name === editor.current_file ? " is-active" : "");
+      indent(li, depth);
+      let a = document.createElement("a");
+      a.textContent = f.base;
+      a.title = f.name + (f.kind === "text" ? "" : " (opens in a new tab)");
+      if (f.kind === "text") {
+        a.onclick = () => open_file(f.name);
+      } else {
+        a.href = f.url;
+        a.target = "_blank";
+      }
+      let icon = document.createElement("span");
+      icon.className = "file-icon";
+      icon.textContent = icons[f.kind] || "📄";
+      li.appendChild(icon);
+      li.appendChild(a);
+      if (f.name === editor.top_level) {
+        let tag = document.createElement("span");
+        tag.className = "main-tag";
+        tag.textContent = "main";
+        li.appendChild(tag);
+      }
+      list.appendChild(li);
+    }
+  };
+  emit(root, "", 0);
 }
 
 // ---- State from the server ----
