@@ -24,7 +24,7 @@
     }
   }
   // Pack = zip the active files of one upload (same code), i.e. exactly the rows
-  // that the files list shows in that upload's group.
+  // that light up in the files list when hovering a Pack button.
   function pack_members($code, $tag) {
     $zip_name = "{$code}.zip";
     $members = array();
@@ -346,71 +346,56 @@
         echo "<p class=\"empty\">No files yet. Drop files anywhere on this page, or use <b>Upload</b>.</p>";
       }
     }
-    // Group rows by upload (code). Groups are ordered by their newest file.
-    $groups = array();
+    $rows = array();
+    $pack_counts = array();
     while ($data = sql_data($query)) {
-      $groups[$data['code']][] = $data;
+      $rows[] = $data;
+      if ($data['name'] != "{$data['code']}.zip") {
+        $pack_counts[$data['code']] = ($pack_counts[$data['code']] ?? 0) + 1;
+      }
     }
     echo "<ul class=\"file-list\">";
-    foreach ($groups as $group_code => $rows) {
-      $zip_name = "{$group_code}.zip";
-      $pack_count = 0;
-      foreach ($rows as $data) {
-        if ($data['name'] != $zip_name) {
-          $pack_count++;
-        }
+    foreach ($rows as $data) {
+      $zip_name = "{$data['code']}.zip";
+      $file_ext = file_ext_of($data['name']);
+      $kind = file_kind_of($file_ext);
+      $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
+      $meta = "#{$data['id']} &middot; " . code_to_label($data['code']);
+      if ($show_trash && isset($data['purge_in_hours']) && $data['purge_in_hours'] !== null) {
+        $hours = max(0, intval($data['purge_in_hours']));
+        $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
       }
-      echo "<li class=\"file-group\">";
-      echo "<div class=\"group-head\">";
+      echo "<li class=\"file-row" . ($data['name'] != $zip_name ? " pack-member" : "") . "\" data-code=\"{$data['code']}\">";
       if ($can_edit) {
-        echo "<input type=\"checkbox\" class=\"group-check\" title=\"Select this upload\" onchange=\"group_check(this)\">";
+        echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
       }
-      echo "<span class=\"group-title\">" . code_to_label($group_code) . "</span>";
-      echo "<span class=\"group-count\">" . plural_files(count($rows)) . "</span>";
-      if (!$show_trash && $pack_count > 0) {
-        echo "<button type=\"button\" class=\"btn btn-small group-pack\" title=\"Zip the highlighted files into {$zip_name}\" onclick=\"zip('{$group_code}')\">Pack " . plural_files($pack_count) . " into ZIP</button>";
+      echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
+      echo "<div class=\"file-main\">";
+      // Browsers cannot show tif/heic/eps, so only these get a hover preview.
+      $preview = in_array($file_ext, ["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "svg", "avif"]) ? " data-preview=\"/file-uploader/{$data['path']}\"" : "";
+      echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\"{$preview}>{$data['name']}</a>";
+      echo "<span class=\"file-meta\">{$meta}</span>";
+      echo "</div>";
+      echo "<div class=\"file-actions\">";
+      if ($show_trash) {
+        if ($can_edit) {
+          echo "<button type=\"button\" class=\"btn\" onclick=\"files_action('files-restore', [{$data['id']}])\">Restore</button>";
+        }
+      } else {
+        if ($can_convert) {
+          show_convert_menu($data);
+        }
+        if (in_array($file_ext, $img_exts)) {
+          echo "<button type=\"button\" class=\"btn\" onclick=\"set_background('/file-uploader/{$data['path']}')\">Set bg</button>";
+        } else if ($convert_enabled && $file_ext == "tex") {
+          echo "<a class=\"btn\" href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a>";
+        }
+        if (($pack_counts[$data['code']] ?? 0) > 0) {
+          $n = $pack_counts[$data['code']];
+          echo "<button type=\"button\" class=\"btn pack-btn\" title=\"Zip the " . plural_files($n) . " of this upload (highlighted) into {$zip_name}\" onclick=\"zip('{$data['code']}')\" onmouseenter=\"pack_highlight(this)\" onmouseleave=\"pack_highlight(null)\" onfocus=\"pack_highlight(this)\" onblur=\"pack_highlight(null)\">Pack</button>";
+        }
       }
       echo "</div>";
-      echo "<ul class=\"group-rows\">";
-      foreach ($rows as $data) {
-        $file_ext = file_ext_of($data['name']);
-        $kind = file_kind_of($file_ext);
-        $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
-        $meta = "#{$data['id']}";
-        if ($show_trash && isset($data['purge_in_hours']) && $data['purge_in_hours'] !== null) {
-          $hours = max(0, intval($data['purge_in_hours']));
-          $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
-        }
-        echo "<li class=\"file-row" . ($data['name'] != $zip_name ? " pack-member" : "") . "\">";
-        if ($can_edit) {
-          echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
-        }
-        echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
-        echo "<div class=\"file-main\">";
-        // Browsers cannot show tif/heic/eps, so only these get a hover preview.
-        $preview = in_array($file_ext, ["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "svg", "avif"]) ? " data-preview=\"/file-uploader/{$data['path']}\"" : "";
-        echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\"{$preview}>{$data['name']}</a>";
-        echo "<span class=\"file-meta\">{$meta}</span>";
-        echo "</div>";
-        echo "<div class=\"file-actions\">";
-        if ($show_trash) {
-          if ($can_edit) {
-            echo "<button type=\"button\" class=\"btn\" onclick=\"files_action('files-restore', [{$data['id']}])\">Restore</button>";
-          }
-        } else {
-          if ($can_convert) {
-            show_convert_menu($data);
-          }
-          if (in_array($file_ext, $img_exts)) {
-            echo "<button type=\"button\" class=\"btn\" onclick=\"set_background('/file-uploader/{$data['path']}')\">Set bg</button>";
-          } else if ($convert_enabled && $file_ext == "tex") {
-            echo "<a class=\"btn\" href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a>";
-          }
-        }
-        echo "</div>";
-        echo "</li>";
-      }
-      echo "</ul>";
       echo "</li>";
     }
     echo "</ul>";

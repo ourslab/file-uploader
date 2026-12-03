@@ -405,12 +405,6 @@ function update_selection() {
   let checks = file_checks();
   let n = checks.filter(c => c.checked).length;
   checks.forEach(c => c.closest(".file-row").classList.toggle("is-selected", c.checked));
-  document.querySelectorAll("#body .group-check").forEach(g => {
-    let members = Array.from(g.closest(".file-group").querySelectorAll(".file-check"));
-    let k = members.filter(c => c.checked).length;
-    g.checked = k > 0 && k == members.length;
-    g.indeterminate = k > 0 && k < members.length;
-  });
   let panel = document.querySelector("#body .panel");
   if (panel) {
     panel.classList.toggle("has-selection", n > 0);
@@ -425,9 +419,17 @@ function update_selection() {
     }
   }
 }
-function group_check(box) {
-  box.closest(".file-group").querySelectorAll(".file-check").forEach(c => c.checked = box.checked);
-  update_selection();
+// Hovering a Pack button highlights the files of that upload that go into the ZIP.
+function pack_highlight(button) {
+  let panel = document.querySelector("#body .panel");
+  if (!panel) {
+    return;
+  }
+  let code = button ? button.closest(".file-row").dataset.code : null;
+  panel.classList.toggle("pack-preview", code !== null);
+  panel.querySelectorAll(".file-row").forEach(row => {
+    row.classList.toggle("pack-target", code !== null && row.dataset.code === code && row.classList.contains("pack-member"));
+  });
 }
 function select_all(box) {
   file_checks().forEach(c => c.checked = box.checked);
