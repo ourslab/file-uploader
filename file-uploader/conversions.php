@@ -5,6 +5,7 @@
 
   // Run a shell command; on failure keep its output so it can be shown in an error popup.
   $conv_errors = array();
+  $conv_note = null;
   function sh($cmd) {
     global $conv_errors;
     $output = array();
@@ -23,14 +24,75 @@
     $content = file($path, FILE_IGNORE_NEW_LINES);
     return implode("\n", array_slice($content, -$lines));
   }
+  function format_mb($bytes) {
+    return sprintf("%.1f MB", $bytes / 1024 / 1024);
+  }
+  // Make an image fit under $image_size_limit_mb (e.g. a WordPress upload limit) while
+  // losing as little as possible: lower the JPEG quality step by step first, and only
+  // reduce the resolution when even the lowest quality is too large.
+  // Opaque images become JPEG; images with transparency stay PNG (lossless, resized if needed).
+  // Returns [ok, error, output name or null when no conversion was needed].
+  function compress_image_for_upload($src, $stem) {
+    global $image_size_limit_mb, $conv_note;
+    $limit = intval(floor($image_size_limit_mb * 1024 * 1024 * 0.98));
+    $limit_label = "{$image_size_limit_mb} MB";
+    $ext = file_ext_of($src);
+    if (in_array($ext, ["jpg", "jpeg", "png"]) && filesize($src) <= $limit) {
+      $conv_note = "{$src} is already " . format_mb(filesize($src)) . " (limit {$limit_label}); no conversion needed.";
+      return [true, null, null];
+    }
+    $q_src = escapeshellarg("{$src}[0]");
+    $opaque = array();
+    exec("identify -format '%[opaque]' {$q_src} 2>/dev/null", $opaque);
+    $has_alpha = strtolower(trim(implode("", $opaque))) === "false";
+    $out_ext = $has_alpha ? "png" : "jpg";
+    $dst = "{$stem}.web.{$out_ext}";
+    $tmp = "_web_" . getmypid() . ".{$out_ext}";
+    $base = "-auto-orient -colorspace sRGB -strip";
+    $png_opts = "-define png:compression-level=9 -define png:compression-filter=5";
+    $attempts = array();
+    if ($has_alpha) {
+      foreach ([100, 90, 80, 70, 60, 50, 40, 30] as $scale) {
+        $attempts[] = [$scale, null];
+      }
+    } else {
+      foreach ([92, 88, 85, 80, 75, 70] as $quality) {
+        $attempts[] = [100, $quality];
+      }
+      foreach ([90, 80, 70, 60, 50, 40, 30] as $scale) {
+        $attempts[] = [$scale, 85];
+      }
+    }
+    foreach ($attempts as [$scale, $quality]) {
+      $resize = $scale < 100 ? "-resize {$scale}%" : "";
+      $opts = $quality === null ? $png_opts : "-quality {$quality} -sampling-factor 4:2:0 -interlace JPEG";
+      if (!sh("convert {$q_src} {$base} {$resize} {$opts} " . escapeshellarg($tmp))) {
+        @unlink($tmp);
+        return [false, "ImageMagick could not convert the image.", null];
+      }
+      clearstatcache();
+      $size = filesize($tmp);
+      if ($size <= $limit) {
+        rename($tmp, $dst);
+        $how = ($quality === null ? "lossless PNG" : "JPEG quality {$quality}") . ($scale < 100 ? ", resized to {$scale}%" : ", original resolution");
+        $conv_note = "{$dst}: " . format_mb(filesize($src)) . " → " . format_mb($size) . " ({$how}).";
+        return [true, null, $dst];
+      }
+    }
+    @unlink($tmp);
+    return [false, "Could not get the image under {$limit_label}, even at 30% resolution.", null];
+  }
   function get_conversions() {
     global $img_exts;
+    global $image_size_limit_mb;
     $img_src_exts = array_values(array_diff($img_exts, ["eps"]));
+    $img_web_exts = array_values(array_diff($img_exts, ["eps", "gif"]));
     return [
       'tex-pdf'       => ['label' => 'Compile TeX → PDF',         'exts' => ['tex'],        'group' => false],
       'zip-tex'       => ['label' => 'Compile all TeX in ZIP',    'exts' => ['zip'],        'group' => false],
       'pdf-compress'  => ['label' => 'Compress PDF',              'exts' => ['pdf'],        'group' => false],
       'pdf-merge'     => ['label' => 'Merge PDFs of this upload', 'exts' => ['pdf'],        'group' => true],
+      'img-web'       => ['label' => "Compress for upload (≤ {$image_size_limit_mb} MB)", 'exts' => $img_web_exts, 'group' => false],
       'img-eps'       => ['label' => 'Convert to EPS',            'exts' => $img_src_exts,  'group' => false],
       'img-resize'    => ['label' => 'Resize (1024px JPG)',       'exts' => $img_src_exts,  'group' => false],
       'img-autolevel' => ['label' => 'Auto level',                'exts' => $img_src_exts,  'group' => false],
@@ -143,6 +205,16 @@
         sh("gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=/ebook -dNOPAUSE -dQUIET -dBATCH -sOutputFile=" . escapeshellarg($dst) . " {$q_src}");
         $outputs[] = $dst;
         break;
+      case 'img-web':
+        [$ok, $error, $dst] = compress_image_for_upload($src, $stem);
+        if (!$ok) {
+          return [false, $error];
+        }
+        if ($dst === null) {
+          return [true, null];
+        }
+        $outputs[] = $dst;
+        break;
       case 'img-eps':
         $dst = "{$stem}.eps";
         sh("convert {$q_src} " . escapeshellarg($dst));
@@ -229,7 +301,7 @@
     if (empty($_POST['convert']) || empty($_POST['convert-file'])) {
       return;
     }
-    global $msg, $warn, $error_popups, $conv_errors, $convert_enabled;
+    global $msg, $warn, $error_popups, $conv_errors, $conv_note, $convert_enabled;
     $conv_id = $_POST['convert'];
     $file_id = intval($_POST['convert-file']);
     if (!$convert_enabled) {
@@ -257,7 +329,7 @@
     [$ok, $error] = run_conversion($conv_id, $data);
     chdir($cwd);
     if ($ok) {
-      array_push($msg, "{$available[$conv_id]['label']}: done.");
+      array_push($msg, $conv_note ? $conv_note : "{$available[$conv_id]['label']}: done.");
     } else {
       array_push($warn, $error);
       array_push($error_popups, ["{$available[$conv_id]['label']} — {$data['name']}: {$error}", implode("\n\n", $conv_errors)]);
