@@ -32,6 +32,9 @@
         <button type="button" id="compile" class="btn btn-primary" title="Save and compile (Ctrl+S)">
           <span class="status-dot"></span><span id="compile-label">Compile</span>
         </button>
+        <select id="engine" class="engine" title="TeX engine (also set by a &quot;% !TEX program = lualatex&quot; line in the main file)">
+          <?php foreach ($tex_engines as $id => $label) { echo "<option value=\"{$id}\">{$label}</option>"; } ?>
+        </select>
         <label class="switch" title="Save and compile 2 seconds after you stop typing. Off: only save.">
           <input type="checkbox" id="auto-compile"><span>Auto</span>
         </label>

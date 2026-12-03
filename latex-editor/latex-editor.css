@@ -156,6 +156,20 @@ button {
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+.engine {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.08);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.engine option {
+  color: #111;
+}
 .switch {
   display: inline-flex;
   align-items: center;

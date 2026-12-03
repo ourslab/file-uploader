@@ -25,6 +25,15 @@
   if ($data = sql_data(sql_select("ServerConfig", "*", "name='image_size_limit_mb'"))) {
     $image_size_limit_mb = max(0.1, floatval($data['value']));
   }
+  // LaTeX engines (devel/tex2pdf.sh). LaTeX runs twice; the (u)pLaTeX ones then run dvipdfmx.
+  $tex_engines = array(
+    'platex-dvipdfmx' => 'pLaTeX + dvipdfmx',
+    'uplatex-dvipdfmx' => 'upLaTeX + dvipdfmx',
+    'pdflatex' => 'pdfLaTeX',
+    'lualatex' => 'LuaLaTeX',
+    'xelatex' => 'XeLaTeX',
+  );
+  $tex_engine_default = 'platex-dvipdfmx';
   $trash_retention_days = 7;
   if ($data = sql_data(sql_select("ServerConfig", "*", "name='trash_retention_days'"))) {
     $trash_retention_days = max(1, intval($data['value']));

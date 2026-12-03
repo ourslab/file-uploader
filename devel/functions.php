@@ -130,15 +130,41 @@
     $js_onload .= "setTimeout(() => {location.href = '/';}, 1000);";
     error_page($title, "", $js_onload, "Authentication failed.");
   }
+  // Engine for compiling $path (relative to the current directory): $requested when it
+  // is a known engine, else a "% !TEX program = lualatex" line near the top of the file
+  // (the TeXworks magic comment), else the default (pLaTeX + dvipdfmx).
+  function tex_engine_of($path, $requested=null) {
+    global $tex_engines, $tex_engine_default;
+    if ($requested !== null && isset($tex_engines[$requested])) {
+      return $requested;
+    }
+    $head = is_file($path) ? file_get_contents($path, false, null, 0, 4096) : "";
+    if (preg_match('/^\s*%\s*!\s*TEX\s+(?:TS-)?program\s*=\s*([A-Za-z0-9_-]+)/mi', $head, $m)) {
+      $name = strtolower($m[1]);
+      $aliases = array(
+        'platex' => 'platex-dvipdfmx', 'uplatex' => 'uplatex-dvipdfmx', 'ptex2pdf' => 'platex-dvipdfmx',
+        'pdftex' => 'pdflatex', 'luatex' => 'lualatex', 'xetex' => 'xelatex',
+      );
+      if (isset($aliases[$name])) {
+        $name = $aliases[$name];
+      }
+      if (isset($tex_engines[$name])) {
+        return $name;
+      }
+    }
+    return $tex_engine_default;
+  }
   // $name_prefix: folder of $src inside the upload ("chapter/"), for the record names
   // of the outputs; the compile itself runs in that folder.
-  function tex_compile($dst_dir, $src, $code, $tag, $remove_src=true, $name_prefix="") {
+  // $engine: one of $tex_engines; null chooses by tex_engine_of().
+  function tex_compile($dst_dir, $src, $code, $tag, $remove_src=true, $name_prefix="", $engine=null) {
     $aux = str_replace(".tex", ".aux", $src);
     $dvi = str_replace(".tex", ".dvi", $src);
     $log = str_replace(".tex", ".log", $src);
     $pdf = str_replace(".tex", ".pdf", $src);
     $out = str_replace(".tex", ".out.txt", $src);
-    exec("/home/nfs1/tex2pdf.sh $src", $output, $status);
+    $engine = tex_engine_of($src, $engine);
+    exec("sh " . escapeshellarg(dirname(__FILE__) . "/tex2pdf.sh") . " " . escapeshellarg($engine) . " " . escapeshellarg($src), $output, $status);
     if ($remove_src) {
       sql_update("SentFiles", "stt=0", "code='{$code}'");
     }

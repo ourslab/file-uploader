@@ -8,6 +8,7 @@
   //   POST ?code=&top_level=&api=store file_name, file_data, rev
   //                                               -> writes the file only (sendBeacon on leave)
   //   POST ?code=&top_level=&api=compile          -> compiles, JSON state
+  //   save/compile also take engine (one of $tex_engines), remembered for the project.
   function is_removable() {
     global $file_tag, $user_name, $admin;
     $query = sql_select("Users", "*", "name='{$file_tag}'");
@@ -71,6 +72,7 @@
       "top_level" => unsafe_str($top_level),
       "writable" => is_removable(),
       "files" => $files,
+      "engine" => editor_engine(),
       "pdf" => $pdf,
       "log" => $log,
     ), $extra);
@@ -157,7 +159,7 @@
       chdir("../");
     }
     $started = time();
-    $result_code = tex_compile($dir_name . ($folder === "" ? "" : "/" . rtrim($folder, "/")), $main, $code, $file_tag, false, $folder);
+    $result_code = tex_compile($dir_name . ($folder === "" ? "" : "/" . rtrim($folder, "/")), $main, $code, $file_tag, false, $folder, editor_engine());
     if ($linked_img_dir) {
       exec("rm -rf " . escapeshellarg($img_dir));
     }
@@ -168,6 +170,31 @@
     fclose($compile_lock);
     chdir($cwd);
     return array("compiled" => true, "error" => $result_code != 0 || !$pdf_made, "pdf_updated" => $pdf_made);
+  }
+  // Per-project settings, stored next to the files so they work from any browser.
+  function editor_settings($update=null) {
+    global $dir_name;
+    $path = "../file-uploader/{$dir_name}/.editor-settings.json";
+    $settings = is_file($path) ? json_decode(file_get_contents($path), true) : null;
+    if (!is_array($settings)) {
+      $settings = array();
+    }
+    if ($update !== null) {
+      $settings = array_replace_recursive($settings, $update);
+      if (is_dir(dirname($path))) {
+        file_put_contents($path, json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+      }
+    }
+    return $settings;
+  }
+  // Engine of the main file: chosen in the editor, else its magic comment, else the default.
+  function editor_engine() {
+    global $top_level, $dir_name, $tex_engines;
+    $settings = editor_settings();
+    if (isset($settings['engines'][$top_level]) && isset($tex_engines[$settings['engines'][$top_level]])) {
+      return $settings['engines'][$top_level];
+    }
+    return tex_engine_of("../file-uploader/{$dir_name}/{$top_level}");
   }
   // "thesis/" for top_level "thesis/main.tex", "" for a main file at the top.
   function top_level_folder() {
@@ -231,6 +258,9 @@
       }
       $file_data = str_replace("\r", "\n", str_replace("\r\n", "\n", $_POST['file_data']));
       $written = editor_write($file_name, $file_data, isset($_POST['rev']) ? intval($_POST['rev']) : 0);
+    }
+    if ($api != "store" && isset($_POST['engine']) && isset($tex_engines[$_POST['engine']]) && $_POST['engine'] !== editor_engine()) {
+      editor_settings(array("engines" => array($top_level => $_POST['engine'])));
     }
     if ($api == "store") {
       // Save only (sent with navigator.sendBeacon when leaving the page): no compile.

@@ -174,6 +174,11 @@ function save_form(name, text, rev) {
   form.set("rev", String(rev || Date.now()));
   return form;
 }
+// The engine chosen in the top bar; the server remembers it for the project.
+function with_engine(form) {
+  form.set("engine", $("engine").value);
+  return form;
+}
 // Save the current file without compiling.
 async function store_now() {
   clearTimeout(editor.idle_timer);
@@ -364,6 +369,9 @@ function render_files() {
 // ---- State from the server ----
 function apply_files(state) {
   editor.files = state.files || [];
+  if (state.engine) {
+    $("engine").value = state.engine;
+  }
   editor.writable = !!state.writable;
   $("readonly").hidden = editor.writable;
   if (editor.cm) {
@@ -372,6 +380,7 @@ function apply_files(state) {
     editor.textarea.readOnly = !editor.writable;
   }
   $("compile").disabled = !editor.writable;
+  $("engine").disabled = !editor.writable;
   render_files();
 }
 function apply_output(state) {
@@ -429,7 +438,7 @@ async function compile() {
   try {
     let res = await fetch(api_url(send_text ? "save" : "compile"), {
       method: "POST",
-      body: send_text ? save_form(name, text, editor.edited_at) : new FormData(),
+      body: with_engine(send_text ? save_form(name, text, editor.edited_at) : new FormData()),
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} ${res.statusText}`);
@@ -613,6 +622,7 @@ window.addEventListener("load", async function() {
   $("project-file").textContent = editor.top_level;
   document.querySelectorAll("#preview-pane .tab").forEach(t => t.addEventListener("click", () => show_tab(t.dataset.tab)));
   $("compile").addEventListener("click", compile);
+  $("engine").addEventListener("change", () => compile());
   $("new-file").addEventListener("click", new_file);
   let auto = $("auto-compile");
   auto.checked = store_get("auto-compile", true);
