@@ -21,7 +21,7 @@ function add_info(str, cls) {
   }
   let info = document.getElementById("info").children[0];
   let li = document.createElement("li");
-  li.title = "Click to dismiss";
+  li.title = "Shift + click to dismiss";
   li.innerHTML = "<p class=\""+cls+"\">"+str+"</p>";
   li.onclick = function() { li.remove(); };
   info.appendChild(li);
@@ -895,53 +895,81 @@ function setup_info_dodge() {
   if (!info || embed_mode) {
     return;
   }
+  // The messages sit at the bottom right and keep out of the mouse's way: when the
+  // mouse comes near, they move to the other side (bottom left, just right of the side
+  // bar), and back again when it follows them there. They return home 2 s after the
+  // mouse has left their way. Holding Shift stops them, so they can be clicked away.
   const MARGIN = 48;
   let moved = false;
   let back_timer = null;
   let frame = null;
-  let near = (x, y) => {
-    let r = info.getBoundingClientRect();
-    return r.height > 0 && x > r.left - MARGIN && x < r.right + MARGIN && y > r.top - MARGIN && y < r.bottom + MARGIN;
-  };
-  let place = () => {
-    if (!moved) {
-      info.style.transform = "";
-      return;
-    }
-    // From its place at the right edge to just right of the side bar.
+  let last = null;
+  // How far the left place is from home; offsetLeft is the place before the transform,
+  // also in the middle of the animation.
+  let shift = () => {
     let body = document.getElementById("body");
     let left = (body ? body.getBoundingClientRect().left : 0) + 20;
-    // offsetLeft is the place before the transform, also in the middle of the animation.
-    info.style.transform = `translateX(${Math.min(0, left - info.offsetLeft)}px)`;
+    return Math.min(0, left - info.offsetLeft);
+  };
+  // Is (x, y) near the messages when they are at home (or at the left place)?
+  let near = (x, y, at_left) => {
+    let w = info.offsetWidth, h = info.offsetHeight;
+    let left = info.offsetLeft + (at_left ? shift() : 0), top = info.offsetTop;
+    return h > 0 && x > left - MARGIN && x < left + w + MARGIN && y > top - MARGIN && y < top + h + MARGIN;
+  };
+  let place = () => {
+    info.style.transform = moved ? `translateX(${shift()}px)` : "";
+  };
+  let go = to_left => {
+    moved = to_left;
+    place();
+  };
+  let check = () => {
+    if (!last || last[2]) {
+      return;
+    }
+    let [x, y] = last;
+    if (near(x, y, moved) && !near(x, y, !moved)) {
+      go(!moved);
+    }
+    clearTimeout(back_timer);
+    back_timer = null;
+    if (moved && !near(x, y, false)) {
+      back_timer = setTimeout(() => {
+        if (!last || !(last[2] || near(last[0], last[1], false))) {
+          go(false);
+        }
+      }, 2000);
+    }
   };
   document.addEventListener("mousemove", e => {
+    last = [e.clientX, e.clientY, e.shiftKey];
     if (frame) {
       return;
     }
     frame = requestAnimationFrame(() => {
       frame = null;
-      let is_near = near(e.clientX, e.clientY);
-      if (!moved && is_near) {
-        moved = true;
-        place();
-      }
-      if (moved) {
-        clearTimeout(back_timer);
-        back_timer = is_near ? null : setTimeout(() => {
-          moved = false;
-          place();
-        }, 2000);
-      }
+      check();
     });
   });
   document.addEventListener("mouseleave", () => {
     clearTimeout(back_timer);
-    moved = false;
-    place();
+    last = null;
+    go(false);
+  });
+  // Releasing Shift with the mouse over them: out of the way again.
+  document.addEventListener("keyup", e => {
+    if (e.key == "Shift" && last) {
+      last[2] = false;
+      check();
+    }
   });
   window.addEventListener("resize", place);
-  // Messages added or removed change the width.
-  new MutationObserver(place).observe(info, { childList: true, subtree: true });
+  // Messages added or removed change the size: move again if the mouse is now in the way.
+  new MutationObserver(() => {
+    place();
+    check();
+  }).observe(info, { childList: true, subtree: true });
 }
 
 // ---- Image preview on hover ----
