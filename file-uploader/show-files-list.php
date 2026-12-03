@@ -19,17 +19,54 @@
     $file_id = intval($data['id']);
     sql_delete("SentFiles", "id={$file_id}");
     $query = sql_select("SentFiles", "id", "path='{$data['path']}'");
-    if ($query->rowCount() == 0 && is_file($data['path'])) {
-      unlink($data['path']);
-      prune_empty_dirs(dirname($data['path']));
+    if ($query->rowCount() == 0) {
+      if (is_file($data['path'])) {
+        unlink($data['path']);
+      }
+      prune_upload_dir($data['path']);
     }
   }
-  // Remove folders left empty by a delete or move (files/<tag>/<code>/...), bottom up,
-  // up to and including the upload directory itself.
-  function prune_empty_dirs($dir) {
-    while (substr_count($dir, "/") >= 2 && strpos($dir, "files/") === 0 && is_dir($dir) && @rmdir($dir)) {
-      $dir = dirname($dir);
+  // Files the LaTeX editor keeps in an upload directory. They do not keep an otherwise
+  // empty upload alive.
+  function is_internal_upload_file($name) {
+    return preg_match('/^\.editor-(write\.lock|compile\.lock|revs\.json|settings\.json)$/', $name) === 1;
+  }
+  // Remove empty folders below $dir (bottom up); returns whether $dir is empty now.
+  // Symbolic links are left alone and not followed.
+  function remove_empty_dirs($dir) {
+    $empty = true;
+    foreach (array_diff(scandir($dir), array(".", "..")) as $entry) {
+      $path = "{$dir}/{$entry}";
+      if (is_dir($path) && !is_link($path) && remove_empty_dirs($path) && @rmdir($path)) {
+        continue;
+      }
+      $empty = false;
     }
+    return $empty;
+  }
+  // After a file of an upload (files/<tag>/<code>/...) is deleted or moved away: remove
+  // the folders it left empty, and the upload directory itself once nothing but the
+  // editor's internal files is left in it.
+  function prune_upload_dir($file_path) {
+    $parts = explode("/", $file_path);
+    if (count($parts) < 4 || $parts[0] !== "files" || in_array("..", $parts) || in_array("", $parts)) {
+      return;
+    }
+    $root = implode("/", array_slice($parts, 0, 3));
+    if (!is_dir($root) || is_link($root)) {
+      return;
+    }
+    remove_empty_dirs($root);
+    $left = array_diff(scandir($root), array(".", ".."));
+    foreach ($left as $entry) {
+      if (!is_internal_upload_file($entry) || !is_file("{$root}/{$entry}")) {
+        return;
+      }
+    }
+    foreach ($left as $entry) {
+      unlink("{$root}/{$entry}");
+    }
+    @rmdir($root);
   }
   // POST files-pack (comma separated ids): zip the selected files, whatever upload
   // they belong to, into packed_<date>.zip as a new upload of the current tag.
@@ -331,7 +368,7 @@
       }
       // Older duplicate records may share the path; move them along.
       sql_update("SentFiles", "tag='{$to}', path='{$dst}'", "path='{$data['path']}' AND tag='{$data['tag']}'");
-      prune_empty_dirs(dirname($data['path']));
+      prune_upload_dir($data['path']);
       $moved++;
     }
     if ($moved > 0) {
