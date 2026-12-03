@@ -434,7 +434,22 @@ svg {
   margin: 0;
   padding: 6px;
 }
-/* Hovering Pack shows exactly which files go into the ZIP. */
+.code-select {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.code-select:hover,
+.code-select:focus-visible {
+  color: var(--accent-strong);
+  text-decoration-style: solid;
+}
+/* Hovering Pack (or an upload date) shows which files belong to that upload. */
 .pack-preview .file-row {
   opacity: 0.35;
   transition: opacity 0.12s, background 0.12s;

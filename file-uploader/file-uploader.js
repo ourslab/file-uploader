@@ -419,17 +419,34 @@ function update_selection() {
     }
   }
 }
-// Hovering a Pack button highlights the files of that upload that go into the ZIP.
-function pack_highlight(button) {
+// Highlight the files of one upload (same code) and dim the rest.
+// members_only limits it to the files Pack would zip (not the ZIP itself).
+function highlight_code(el, members_only) {
   let panel = document.querySelector("#body .panel");
   if (!panel) {
     return;
   }
-  let code = button ? button.closest(".file-row").dataset.code : null;
+  let code = el ? el.closest(".file-row").dataset.code : null;
   panel.classList.toggle("pack-preview", code !== null);
   panel.querySelectorAll(".file-row").forEach(row => {
-    row.classList.toggle("pack-target", code !== null && row.dataset.code === code && row.classList.contains("pack-member"));
+    let hit = code !== null && row.dataset.code === code && (!members_only || row.classList.contains("pack-member"));
+    row.classList.toggle("pack-target", hit);
   });
+}
+// Hovering a Pack button highlights the files of that upload that go into the ZIP.
+function pack_highlight(button) {
+  highlight_code(button, true);
+}
+function code_highlight(el) {
+  highlight_code(el, false);
+}
+// Clicking an upload date selects all files of that upload, or clears them if all are selected.
+function select_code(el) {
+  let code = el.closest(".file-row").dataset.code;
+  let checks = file_checks().filter(c => c.closest(".file-row").dataset.code === code);
+  let select = !checks.every(c => c.checked);
+  checks.forEach(c => c.checked = select);
+  update_selection();
 }
 function select_all(box) {
   file_checks().forEach(c => c.checked = box.checked);

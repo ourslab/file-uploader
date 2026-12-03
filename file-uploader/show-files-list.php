@@ -360,7 +360,12 @@
       $file_ext = file_ext_of($data['name']);
       $kind = file_kind_of($file_ext);
       $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
-      $meta = "#{$data['id']} &middot; " . code_to_label($data['code']);
+      $date = code_to_label($data['code']);
+      if ($can_edit) {
+        // Clicking the upload date selects every file of that upload (same code).
+        $date = "<button type=\"button\" class=\"code-select\" title=\"Select all files of this upload\" onclick=\"select_code(this)\" onmouseenter=\"code_highlight(this)\" onmouseleave=\"code_highlight(null)\" onfocus=\"code_highlight(this)\" onblur=\"code_highlight(null)\">{$date}</button>";
+      }
+      $meta = "#{$data['id']} &middot; {$date}";
       if ($show_trash && isset($data['purge_in_hours']) && $data['purge_in_hours'] !== null) {
         $hours = max(0, intval($data['purge_in_hours']));
         $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
