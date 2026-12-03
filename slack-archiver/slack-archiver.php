@@ -23,6 +23,140 @@
     }
     return $text;
   }
+  // Profile pictures from Slack. users.list needs a token with the users:read scope,
+  // stored in ServerConfig as 'slack_token'. The pictures are saved in
+  // slack-archiver/icons/ and the list is refreshed at most once a day; without a token
+  // (or when Slack cannot be reached) the coloured letter avatars are shown.
+  function slack_icons() {
+    $dir = dirname(__FILE__) . "/icons";
+    $map_path = "{$dir}/icons.json";
+    $map = is_file($map_path) ? json_decode(file_get_contents($map_path), true) : null;
+    if (!is_array($map) || !isset($map['users'])) {
+      $map = array('fetched' => 0, 'sources' => array(), 'users' => array());
+    }
+    if (time() - intval($map['fetched']) < 86400) {
+      return $map['users'];
+    }
+    $config = sql_data(sql_select("ServerConfig", "*", "name='slack_token'"));
+    $token = $config ? trim($config['value']) : "";
+    if ($token === "" || (!is_dir($dir) && !@mkdir($dir, 0755, true))) {
+      return $map['users'];
+    }
+    // One refresh at a time; other requests use the current pictures meanwhile.
+    $lock = @fopen("{$dir}/.lock", "c");
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+      return $map['users'];
+    }
+    $context = function($headers) {
+      return stream_context_create(array('http' => array('timeout' => 10, 'header' => $headers, 'ignore_errors' => true)));
+    };
+    $members = array();
+    $cursor = "";
+    $ok = true;
+    for ($page = 0; $page < 50; $page++) {
+      $url = "https://slack.com/api/users.list?limit=200" . ($cursor !== "" ? "&cursor=" . urlencode($cursor) : "");
+      $res = json_decode(@file_get_contents($url, false, $context("Authorization: Bearer {$token}\r\n")), true);
+      if (!is_array($res) || empty($res['ok'])) {
+        $ok = false;
+        break;
+      }
+      $members = array_merge($members, $res['members']);
+      $cursor = isset($res['response_metadata']['next_cursor']) ? $res['response_metadata']['next_cursor'] : "";
+      if ($cursor === "") {
+        break;
+      }
+    }
+    if ($ok) {
+      $users = array();
+      foreach ($members as $member) {
+        $id = preg_replace('/[^A-Za-z0-9]/', '', $member['id']);
+        $src = isset($member['profile']['image_72']) ? $member['profile']['image_72'] : "";
+        if ($id === "" || $src === "") {
+          continue;
+        }
+        $ext = strtolower(pathinfo(parse_url($src, PHP_URL_PATH), PATHINFO_EXTENSION));
+        $file = "{$id}." . (in_array($ext, array("png", "jpg", "jpeg", "gif", "webp")) ? $ext : "png");
+        if (!isset($map['sources'][$id]) || $map['sources'][$id] !== $src || !is_file("{$dir}/{$file}")) {
+          $image = @file_get_contents($src, false, $context(""));
+          if ($image === false || strlen($image) == 0) {
+            continue;
+          }
+          file_put_contents("{$dir}/{$file}", $image);
+          $map['sources'][$id] = $src;
+        }
+        $url = "/slack-archiver/icons/{$file}?v=" . substr(md5($src), 0, 8);
+        // The archive may name people by any of these, so all of them point to the picture.
+        $names = array($id, $member['name'] ?? "", $member['real_name'] ?? "", $member['profile']['real_name'] ?? "", $member['profile']['display_name'] ?? "");
+        foreach ($names as $name) {
+          if ($name !== "") {
+            $users[$name] = $url;
+          }
+        }
+      }
+      $map['users'] = $users;
+    }
+    // After a failure, try again in an hour rather than on every page view.
+    $map['fetched'] = $ok ? time() : time() - 86400 + 3600;
+    file_put_contents($map_path, json_encode($map, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    return $map['users'];
+  }
+  function slack_avatar($user, $user_id, $icons) {
+    $url = isset($icons[$user]) ? $icons[$user] : (isset($icons[$user_id]) ? $icons[$user_id] : null);
+    if ($url !== null) {
+      return "<img class=\"message-avatar\" src=\"{$url}\" alt=\"\" loading=\"lazy\">";
+    }
+    $letter = mb_substr($user, 0, 1, "UTF-8");
+    $color = substr(md5($user), 0, 6);
+    return "<div class=\"message-avatar\" style=\"background-color: #{$color};\">{$letter}</div>";
+  }
+  function format_slack_text($raw) {
+    $text = safe_str(replace_user_id($raw));
+    // Convert Slack format links <URL|Text> to HTML anchor tags
+    $text = preg_replace('/&lt;(https?:\/\/(?:(?!&lt;)(?!&gt;)[^|])+)\|((?:(?!&gt;).)+?)&gt;/', '<a href="$1" target="_blank" rel="noopener noreferrer">$2</a>', $text);
+    // Convert Slack format links <URL> to HTML anchor tags
+    $text = preg_replace('/&lt;(https?:\/\/(?:(?!&lt;)(?!&gt;)[^|\s])+)&gt;/', '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>', $text);
+    // Convert Slack format email links <mailto:email|Text> to HTML anchor tags
+    $text = preg_replace('/&lt;(mailto:(?:(?!&lt;)(?!&gt;)[^|])+)\|((?:(?!&gt;).)+?)&gt;/', '<a href="$1">$2</a>', $text);
+    // Convert Slack format email links <mailto:email> to HTML anchor tags
+    $text = preg_replace('/&lt;(mailto:(?:(?!&lt;)(?!&gt;)[^|\s])+)&gt;/', '<a href="$1">$1</a>', $text);
+    return $text;
+  }
+  function render_message($msg, $class, $icons) {
+    $user = $msg['user'];
+    $user_id = array_search($user, $GLOBALS['slack_users_map'] ?? array(), true);
+    $time_stamp = "{$msg['date']}_{$msg['time']}";
+    $display_time = substr($msg['time'], 0, 5);
+    echo "<div class=\"{$class}\" id=\"{$time_stamp}\">";
+    echo "  <div class=\"message-gutter\">" . slack_avatar($user, $user_id === false ? "" : $user_id, $icons) . "</div>";
+    echo "  <div class=\"message-content\">";
+    echo "    <div class=\"message-header\">";
+    echo "      <span class=\"message-name\">{$user}</span>";
+    echo "      <span class=\"message-timestamp\"><a href=\"/slack-archiver/#{$time_stamp}\">{$msg['date']} {$display_time}</a></span>";
+    echo "    </div>";
+    if ($msg['text'] !== "") {
+      echo "    <div class=\"message-text\">" . format_slack_text($msg['text']) . "</div>";
+    }
+    // Attachments sit side by side under the text; long names are shortened, the full
+    // name is shown on hover.
+    if (count($msg['files']) > 0) {
+      echo "    <div class=\"message-files\">";
+      $image_extensions = array('jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg');
+      foreach ($msg['files'] as $file) {
+        $file_url = "/slack-archiver/" . $file['data'];
+        $file_name = safe_str($file['name']);
+        $ext = strtolower(pathinfo($file_name, PATHINFO_EXTENSION));
+        $image = in_array($ext, $image_extensions);
+        $class_attr = $image ? "message-file message-file-image" : "message-file";
+        $preview = $image ? " data-preview-url=\"{$file_url}\"" : "";
+        echo "<a class=\"{$class_attr}\" href=\"{$file_url}\"{$preview} target=\"_blank\" title=\"{$file_name}\"><span class=\"message-file-icon\">📎</span><span class=\"message-file-name\">{$file_name}</span></a>";
+      }
+      echo "    </div>";
+    }
+    echo "  </div>";
+    echo "</div>";
+  }
   function messages_list() {
     global $channel, $slack_users_map;
     if ($slack_users_map === null) {
@@ -33,89 +167,63 @@
         $slack_users_map[$data['user_id']] = $data['user_name'];
       }
     }
+    $icons = slack_icons();
     echo "<div class=\"message-list\">";
     $query = sql_select("SlackArchivedData", "*", "channel='$channel'", "date ASC, time ASC, id ASC");
-    $messages = $query->fetchAll(PDO::FETCH_ASSOC);
-    // Group the messages into threads so that a parent and its replies stay together
+    $rows = $query->fetchAll(PDO::FETCH_ASSOC);
+    // Group the rows into threads so that a parent and its replies stay together
     $threads = array();
-    foreach($messages as $message){
-      if (!empty($message['thread_ts'])) {
-        $thread_key = "thread_{$message['thread_ts']}";
-      } else if (!empty($message['ts'])) {
-        $thread_key = "thread_{$message['ts']}";
+    foreach($rows as $row){
+      if (!empty($row['thread_ts'])) {
+        $thread_key = "thread_{$row['thread_ts']}";
+      } else if (!empty($row['ts'])) {
+        $thread_key = "thread_{$row['ts']}";
       } else {
-        $thread_key = "single_{$message['id']}";
+        $thread_key = "single_{$row['id']}";
       }
-      $message['thread_key'] = $thread_key;
-      $threads[$thread_key][] = $message;
+      $threads[$thread_key][] = $row;
     }
-    // Sort the threads by the timestamp of their first message (newest thread first)
+    // Newest thread first, by the time of its first message
     usort($threads, function($a, $b){
       $key_a = "{$a[0]['date']} {$a[0]['time']} ".sprintf("%020d", $a[0]['id']);
       $key_b = "{$b[0]['date']} {$b[0]['time']} ".sprintf("%020d", $b[0]['id']);
       return strcmp($key_b, $key_a);
     });
-    // Flatten back into a single list: each thread keeps its own chronological order
-    $messages = array();
-    foreach($threads as $thread){
-      foreach($thread as $message){
-        $messages[] = $message;
-      }
-    }
-    $rendered_thread_key = "";
-    foreach($messages as $data){
-      $body = "";
-      $user = $data['user'];
-      $text = safe_str(replace_user_id($data['text']));
-      // Convert Slack format links <URL|Text> to HTML anchor tags
-      $text = preg_replace('/&lt;(https?:\/\/(?:(?!&lt;)(?!&gt;)[^|])+)\|((?:(?!&gt;).)+?)&gt;/', '<a href="$1" target="_blank" rel="noopener noreferrer">$2</a>', $text);
-      // Convert Slack format links <URL> to HTML anchor tags
-      $text = preg_replace('/&lt;(https?:\/\/(?:(?!&lt;)(?!&gt;)[^|\s])+)&gt;/', '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>', $text);
-      // Convert Slack format email links <mailto:email|Text> to HTML anchor tags
-      $text = preg_replace('/&lt;(mailto:(?:(?!&lt;)(?!&gt;)[^|])+)\|((?:(?!&gt;).)+?)&gt;/', '<a href="$1">$2</a>', $text);
-      // Convert Slack format email links <mailto:email> to HTML anchor tags
-      $text = preg_replace('/&lt;(mailto:(?:(?!&lt;)(?!&gt;)[^|\s])+)&gt;/', '<a href="$1">$1</a>', $text);
-      $file_url = "/slack-archiver/".$data['data'];
-      $file_name = safe_str($data['name']);
-      $time_stamp = "{$data['date']}_{$data['time']}";
-      $display_time = substr($data['time'], 0, 5);
-      
-      if (!empty($text) || !empty($file_name)) {
-        // The first displayed message of a thread is the parent, the rest are replies
-        $is_reply = ($rendered_thread_key === $data['thread_key']);
-        $rendered_thread_key = $data['thread_key'];
-        $li_class = ($is_reply)? "message-item reply" : "message-item parent";
-
-        $avatar_letter = mb_substr($user, 0, 1, "UTF-8");
-        $hash = md5($user);
-        $color = substr($hash, 0, 6);
-        
-        echo "<div class=\"{$li_class}\" id=\"{$time_stamp}\">";
-        echo "  <div class=\"message-gutter\">";
-        echo "    <div class=\"message-avatar\" style=\"background-color: #{$color};\">{$avatar_letter}</div>";
-        echo "  </div>";
-        echo "  <div class=\"message-content\">";
-        echo "    <div class=\"message-header\">";
-        echo "      <span class=\"message-name\">{$user}</span>";
-        echo "      <span class=\"message-timestamp\"><a href=\"/slack-archiver/#{$time_stamp}\">{$data['date']} {$display_time}</a></span>";
-        echo "    </div>";
-        echo "    <div class=\"message-text\">{$text}";
-        if (!empty($file_name)) {
-          if (!empty($text)) {
-            echo " <br>";
-          }
-          $ext = strtolower(pathinfo($file_name, PATHINFO_EXTENSION));
-          $image_extensions = array('jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg');
-          if (in_array($ext, $image_extensions)) {
-            echo "<a class=\"message-file message-file-image\" href=\"{$file_url}\" data-preview-url=\"{$file_url}\" target=\"_blank\">📎 {$file_name}</a>";
-          } else {
-            echo "<a class=\"message-file\" href=\"{$file_url}\" target=\"_blank\">📎 {$file_name}</a>";
-          }
+    foreach($threads as $thread_rows){
+      // A message with several attachments is stored as one row per file (same ts):
+      // put them back together into one message.
+      $messages = array();
+      foreach($thread_rows as $row){
+        $key = !empty($row['ts']) ? "ts:{$row['ts']}|{$row['user']}" : "at:{$row['user']}|{$row['date']}|{$row['time']}";
+        $last = count($messages) - 1;
+        if ($last < 0 || $messages[$last]['key'] !== $key) {
+          $messages[] = array('key' => $key, 'user' => $row['user'], 'date' => $row['date'], 'time' => $row['time'], 'text' => "", 'files' => array());
+          $last++;
         }
-        echo "    </div>";
-        echo "  </div>";
-        echo "</div>";
+        $text = trim((string)$row['text']);
+        if ($text !== "" && strpos($messages[$last]['text'], $text) === false) {
+          $messages[$last]['text'] .= ($messages[$last]['text'] === "" ? "" : "\n") . $text;
+        }
+        if (!empty($row['name'])) {
+          $messages[$last]['files'][] = $row;
+        }
       }
+      $messages = array_values(array_filter($messages, function($m){
+        return $m['text'] !== "" || count($m['files']) > 0;
+      }));
+      if (count($messages) == 0) {
+        continue;
+      }
+      // Newest first here too: the replies stack up above the message they answer,
+      // so a thread grows upwards like the rest of the list.
+      $parent = $messages[0];
+      $replies = array_reverse(array_slice($messages, 1));
+      echo "<div class=\"thread" . (count($replies) > 0 ? " has-replies" : "") . "\">";
+      foreach($replies as $reply){
+        render_message($reply, "message-item reply", $icons);
+      }
+      render_message($parent, "message-item parent", $icons);
+      echo "</div>";
     }
     echo "</div>";
   }

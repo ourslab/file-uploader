@@ -125,9 +125,26 @@ body {
   text-transform: uppercase;
 }
 
-/* Hide avatar for replies to make it look cleaner */
+/* Replies have a smaller avatar. They sit above the message they answer (newest
+   first), and the line on their left leads down to it. */
 .message-item.reply .message-gutter {
-  display: none;
+  width: 36px;
+}
+.message-item.reply .message-avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 0.95em;
+}
+.thread.has-replies {
+  margin-top: 8px;
+}
+.thread.has-replies .message-item.parent {
+  margin-top: 0;
+}
+img.message-avatar {
+  display: block;
+  object-fit: cover;
+  background-color: #35373b;
 }
 
 .message-content {
@@ -169,9 +186,18 @@ body {
   word-wrap: break-word;
 }
 
+/* Attachments: side by side under the text, wrapping to the next line */
+.message-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
 .message-file {
-  display: inline-block;
-  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
   padding: 6px 12px;
   background-color: #222529;
   border: 1px solid #35373b;
@@ -182,6 +208,15 @@ body {
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
+.message-file-icon {
+  flex: none;
+}
+.message-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .message-file:hover {
   background-color: #2c3035;
   border-color: #4a4d51;
