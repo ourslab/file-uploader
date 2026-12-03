@@ -2,6 +2,11 @@
   function get_full_url() {
     $full_url = get_url()."?";
     foreach($_GET as $key => $val){
+      // "ajax" only marks a list-fragment request; links built while answering one
+      // (e.g. the Files/Trash tabs) must point at the full page.
+      if ($key == "ajax") {
+        continue;
+      }
       $full_url .= "{$key}={$val}&";
     }
     return $full_url;
