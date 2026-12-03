@@ -46,7 +46,7 @@
       }
       if (!isset($_GET['embed'])) {
         array_push($msg, "The File upload code is manually specified as {$code}.");
-        array_push($notice, ["You cannot convert files in this mode.", ""]);
+        array_push($msg, "You cannot convert files in this mode.");
       }
     } else {
       array_push($warn, "The upload code is invalid and was ignored.");
