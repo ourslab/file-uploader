@@ -31,6 +31,7 @@
   --kind-zip: #8a5cd6;
   --kind-img: #1f9d61;
   --kind-other: #6b7280;
+  --rail: rgb(15 23 42 / 0.28);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -46,6 +47,7 @@
     --danger-soft: rgb(209 52 59 / 0.18);
     --topbar-bg: rgb(22 27 38 / 0.92);
     --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+    --rail: rgb(255 255 255 / 0.3);
   }
 }
 :root[data-theme="dark"] {
@@ -61,6 +63,7 @@
   --danger-soft: rgb(209 52 59 / 0.18);
   --topbar-bg: rgb(22 27 38 / 0.92);
   --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+  --rail: rgb(255 255 255 / 0.3);
 }
 
 * {
@@ -438,6 +441,99 @@ svg {
   margin: 0;
   padding: 6px;
 }
+/* Bracket marking the files of one upload */
+.code-rail {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  width: 16px;
+  margin: 0 -4px 0 -2px;
+}
+.rail-start .code-rail,
+.rail-mid .code-rail,
+.rail-end .code-rail {
+  cursor: pointer;
+}
+.code-rail::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  width: 6px;
+  border-left: 2px solid var(--rail);
+  transition: border-color 0.12s;
+}
+.rail-single .code-rail::before {
+  display: none;
+}
+/* Rows have 8px padding and a 1px border, so the line reaches into them to join up. */
+.rail-start .code-rail::before {
+  top: 50%;
+  bottom: -9px;
+  border-top: 2px solid var(--rail);
+  border-top-left-radius: 4px;
+}
+.rail-mid .code-rail::before {
+  top: -9px;
+  bottom: -9px;
+}
+.rail-end .code-rail::before {
+  top: -9px;
+  bottom: 50%;
+  border-bottom: 2px solid var(--rail);
+  border-bottom-left-radius: 4px;
+}
+.code-collapsed.rail-start .code-rail::before {
+  display: none;
+}
+.code-rail:hover::before,
+.pack-target .code-rail::before {
+  border-color: var(--accent);
+}
+.rail-toggle {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface-solid);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.rail-toggle svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s;
+}
+.rail-toggle:hover {
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+/* Collapsed: the toggle shows how many files are hidden. */
+.code-collapsed .rail-toggle {
+  width: auto;
+  min-width: 16px;
+  height: 18px;
+  margin-top: -9px;
+  padding: 0 4px;
+  border-radius: 9px;
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font: 700 10px/1 var(--font);
+}
+.code-collapsed .rail-toggle svg {
+  display: none;
+}
+.code-collapsed .rail-toggle::after {
+  content: attr(data-hidden);
+}
 .code-select {
   padding: 0;
   border: 0;
@@ -469,6 +565,9 @@ svg {
   gap: 12px;
   padding: 8px 10px;
   border-radius: 8px;
+}
+.file-row[hidden] {
+  display: none;
 }
 .file-row:hover {
   background: var(--surface-hover);

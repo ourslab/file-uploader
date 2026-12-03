@@ -325,6 +325,7 @@ function update_body_html(html) {
   hide_preview();
   document.getElementById("body").innerHTML = doc.body.innerHTML;
   last_checked = null;
+  apply_collapsed_codes();
   
   if (background_url) {
     show_background(background_url, false);
@@ -440,6 +441,34 @@ function pack_highlight(button) {
 function code_highlight(el) {
   highlight_code(el, false);
 }
+// ---- Collapsing uploads ----
+// Collapsed uploads are remembered per browser (a convenience only).
+let collapsed_codes = new Set();
+try {
+  collapsed_codes = new Set(JSON.parse(localStorage.getItem("collapsed_codes") || "[]"));
+} catch (e) {}
+function save_collapsed_codes() {
+  try {
+    localStorage.setItem("collapsed_codes", JSON.stringify(Array.from(collapsed_codes).slice(-500)));
+  } catch (e) {}
+}
+function apply_collapsed_codes() {
+  document.querySelectorAll("#body .file-row").forEach(row => {
+    let collapsed = collapsed_codes.has(row.dataset.code);
+    row.classList.toggle("code-collapsed", collapsed);
+    row.hidden = collapsed && !row.classList.contains("rail-start");
+  });
+}
+function toggle_code(button) {
+  let code = button.closest(".file-row").dataset.code;
+  if (collapsed_codes.has(code)) {
+    collapsed_codes.delete(code);
+  } else {
+    collapsed_codes.add(code);
+  }
+  save_collapsed_codes();
+  apply_collapsed_codes();
+}
 // Clicking an upload date selects all files of that upload, or clears them if all are selected.
 function select_code(el) {
   let code = el.closest(".file-row").dataset.code;
@@ -459,7 +488,7 @@ function file_check_click(e, box) {
     let a = checks.indexOf(last_checked);
     let b = checks.indexOf(box);
     if (a >= 0 && b >= 0) {
-      checks.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(c => c.checked = box.checked);
+      checks.slice(Math.min(a, b), Math.max(a, b) + 1).filter(c => !c.closest(".file-row").hidden).forEach(c => c.checked = box.checked);
     }
   }
   last_checked = box;
@@ -644,6 +673,7 @@ function setup_preview() {
 
 window.addEventListener("load", function() {
   setup_preview();
+  apply_collapsed_codes();
   // Only one convert menu open at a time; clicking elsewhere closes it.
   document.addEventListener("click", function(e) {
     document.querySelectorAll("#body details.menu[open]").forEach(menu => {

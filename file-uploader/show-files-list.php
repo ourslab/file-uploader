@@ -346,12 +346,24 @@
         echo "<p class=\"empty\">No files yet. Drop files anywhere on this page, or use <b>Upload</b>.</p>";
       }
     }
-    $rows = array();
+    // Keep the files of one upload (code) together, newest upload first, so a bracket
+    // on the left can mark each upload. The query is id DESC, so the first time a code
+    // appears is its newest file.
+    $by_code = array();
     $pack_counts = array();
     while ($data = sql_data($query)) {
-      $rows[] = $data;
+      $by_code[$data['code']][] = $data;
       if ($data['name'] != "{$data['code']}.zip") {
         $pack_counts[$data['code']] = ($pack_counts[$data['code']] ?? 0) + 1;
+      }
+    }
+    $rows = array();
+    foreach ($by_code as $code_rows) {
+      $n = count($code_rows);
+      foreach ($code_rows as $i => $data) {
+        $data['rail'] = $n == 1 ? "single" : ($i == 0 ? "start" : ($i == $n - 1 ? "end" : "mid"));
+        $data['code_count'] = $n;
+        $rows[] = $data;
       }
     }
     echo "<ul class=\"file-list\">";
@@ -370,9 +382,22 @@
         $hours = max(0, intval($data['purge_in_hours']));
         $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
       }
-      echo "<li class=\"file-row" . ($data['name'] != $zip_name ? " pack-member" : "") . "\" data-code=\"{$data['code']}\">";
+      echo "<li class=\"file-row rail-{$data['rail']}" . ($data['name'] != $zip_name ? " pack-member" : "") . "\" data-code=\"{$data['code']}\">";
       if ($can_edit) {
         echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
+      }
+      // Bracket marking one upload: click it to select the whole upload; the toggle on
+      // its first row collapses the upload to that row.
+      if ($data['rail'] == "single") {
+        echo "<span class=\"code-rail\"></span>";
+      } else {
+        $rail_events = $can_edit ? " onclick=\"select_code(this)\" onmouseenter=\"code_highlight(this)\" onmouseleave=\"code_highlight(null)\" title=\"Select all {$data['code_count']} files of this upload\"" : "";
+        echo "<span class=\"code-rail\"{$rail_events}>";
+        if ($data['rail'] == "start") {
+          $hidden_count = $data['code_count'] - 1;
+          echo "<button type=\"button\" class=\"rail-toggle\" onclick=\"event.stopPropagation(); toggle_code(this)\" title=\"Collapse / expand this upload\" data-hidden=\"+{$hidden_count}\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 9l6 6 6-6\"/></svg></button>";
+        }
+        echo "</span>";
       }
       echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
       echo "<div class=\"file-main\">";
