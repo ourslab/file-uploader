@@ -187,8 +187,24 @@ function change_tag() {
     location.href = location.href;
   }
 }
+// Upload overlay only for drags from outside the page (files or URLs),
+// not for rows dragged onto a tag.
+function is_external_drag(e) {
+  let types = Array.from(e.dataTransfer ? e.dataTransfer.types : []);
+  return !types.includes(MOVE_TYPE);
+}
+function upload_dragover(e) {
+  if (!is_external_drag(e)) {
+    return;
+  }
+  e.preventDefault();
+  document.getElementById("file-uploader-screen").style["display"] = "block";
+}
 async function file_uploader_screen(e) {
   e.preventDefault();
+  if (!is_external_drag(e)) {
+    return;
+  }
   if (e.dataTransfer.files) {
     if (e.dataTransfer.files.length) {
       document.getElementById("file-uploader-selector").files = e.dataTransfer.files;
@@ -610,6 +626,68 @@ function birthday_edit(name, date, favorite, remove=false, editdate=true) {
     }
   }
 }
+// ---- Move files to another tag by drag and drop ----
+const MOVE_TYPE = "application/x-file-uploader-ids";
+function setup_move_drag() {
+  document.addEventListener("dragstart", function(e) {
+    let row = e.target.closest ? e.target.closest("#body .file-row[draggable]") : null;
+    if (!row) {
+      return;
+    }
+    // A selected row drags the whole selection; otherwise just that row.
+    let box = row.querySelector(".file-check");
+    let ids = box && box.checked ? selected_ids() : [row.dataset.id];
+    e.dataTransfer.setData(MOVE_TYPE, ids.join(","));
+    e.dataTransfer.effectAllowed = "move";
+    let ghost = document.getElementById("drag-ghost");
+    ghost.textContent = ids.length == 1 ? row.querySelector(".file-name").textContent : `${ids.length} files`;
+    e.dataTransfer.setDragImage(ghost, -12, -12);
+    hide_preview();
+    reload_clear();
+    setTimeout(() => document.body.classList.add("moving-files"), 0);
+  });
+  document.addEventListener("dragend", function() {
+    document.body.classList.remove("moving-files");
+    document.querySelectorAll(".drop-over").forEach(el => el.classList.remove("drop-over"));
+    setup_next_reload();
+  });
+  let target_of = e => (e.target.closest ? e.target.closest("#side-bar .drop-tag") : null);
+  document.addEventListener("dragover", function(e) {
+    if (!Array.from(e.dataTransfer.types).includes(MOVE_TYPE)) {
+      return;
+    }
+    let target = target_of(e);
+    document.querySelectorAll(".drop-over").forEach(el => { if (el !== target) el.classList.remove("drop-over"); });
+    if (target) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      target.classList.add("drop-over");
+    }
+  });
+  document.addEventListener("drop", function(e) {
+    let target = target_of(e);
+    if (!target || !Array.from(e.dataTransfer.types).includes(MOVE_TYPE)) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    target.classList.remove("drop-over");
+    let ids = e.dataTransfer.getData(MOVE_TYPE);
+    let tag = target.dataset.dropTag;
+    if (target.dataset.dropNewTag) {
+      tag = prompt("Move to a new tag");
+      if (!tag) {
+        return;
+      }
+    } else if (target.dataset.removable == "0") {
+      if (!confirm(`You cannot remove files in "${tag}" after moving them there. Would you still like to continue?`)) {
+        return;
+      }
+    }
+    ajax_post_action({ "files-move": ids, "move-tag": tag });
+  }, true);
+}
+
 // ---- Image preview on hover ----
 let preview_timer = null;
 let preview_target = null;
@@ -673,6 +751,7 @@ function setup_preview() {
 
 window.addEventListener("load", function() {
   setup_preview();
+  setup_move_drag();
   apply_collapsed_codes();
   // Only one convert menu open at a time; clicking elsewhere closes it.
   document.addEventListener("click", function(e) {

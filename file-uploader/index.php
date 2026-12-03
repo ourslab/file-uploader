@@ -87,6 +87,7 @@
     <div id="info"><ul></ul></div>
     <div id="notice"><p></p></div>
     <div id="preview" aria-hidden="true"><img alt=""><span></span></div>
+    <div id="drag-ghost" aria-hidden="true"></div>
     <div id="busy" role="status" aria-live="polite"><span class="spinner"></span><span id="busy-text">Working...</span></div>
     <div id="error-popup" role="alertdialog" aria-modal="true" aria-labelledby="error-popup-title">
       <div class="error-popup-box">

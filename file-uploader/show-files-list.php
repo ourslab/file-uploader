@@ -243,6 +243,63 @@
       }
     }
   }
+  // POST files-move (comma separated ids) + move-tag: move files to another tag,
+  // on disk too (files/<tag>/<code>/<name>). Used by dragging rows onto a tag.
+  function process_files_move() {
+    if (empty($_POST['files-move']) || !isset($_POST['move-tag'])) {
+      return;
+    }
+    global $msg, $warn;
+    $to = safe_str(trim($_POST['move-tag']));
+    if ($to === "" || preg_match('#[/\\\\]#', $to) || $to == "." || $to == "..") {
+      array_push($warn, "The tag name is invalid.");
+      return;
+    }
+    $moved = 0;
+    $denied = 0;
+    $conflicts = array();
+    $failed = array();
+    foreach (parse_ids($_POST['files-move']) as $id) {
+      $data = sql_data(sql_select("SentFiles", "*", "id={$id}"));
+      if (!$data || $data['tag'] == $to) {
+        continue;
+      }
+      if (!is_removable_file($data['tag'])) {
+        $denied++;
+        continue;
+      }
+      $dst_dir = "files/{$to}/{$data['code']}";
+      $dst = "{$dst_dir}/{$data['name']}";
+      $exists = sql_select("SentFiles", "id", "tag='{$to}' AND code='{$data['code']}' AND name='{$data['name']}'")->rowCount() > 0;
+      if ($exists || file_exists($dst)) {
+        $conflicts[] = $data['name'];
+        continue;
+      }
+      if (!is_dir($dst_dir)) {
+        mkdir($dst_dir, 0755, true);
+      }
+      if (is_file($data['path']) && !rename($data['path'], $dst)) {
+        $failed[] = $data['name'];
+        continue;
+      }
+      // Older duplicate records may share the path; move them along.
+      sql_update("SentFiles", "tag='{$to}', path='{$dst}'", "path='{$data['path']}' AND tag='{$data['tag']}'");
+      @rmdir(dirname($data['path']));
+      $moved++;
+    }
+    if ($moved > 0) {
+      array_push($msg, plural_files($moved) . " moved to {$to}.");
+    }
+    if ($denied > 0) {
+      array_push($warn, plural_files($denied) . " could not be moved: they belong to another user.");
+    }
+    if (count($conflicts) > 0) {
+      array_push($warn, "Not moved, a file with the same name already exists in {$to}: " . implode(", ", $conflicts));
+    }
+    if (count($failed) > 0) {
+      array_push($warn, "Could not move on the server: " . implode(", ", $failed));
+    }
+  }
   function show_page_number($files_per_page, $file_tag, $files_count) {
     $files_list_page = 1;
     if (!empty($_GET['page'])) {
@@ -382,7 +439,8 @@
         $hours = max(0, intval($data['purge_in_hours']));
         $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
       }
-      echo "<li class=\"file-row rail-{$data['rail']}" . ($data['name'] != $zip_name ? " pack-member" : "") . "\" data-code=\"{$data['code']}\">";
+      $draggable = $can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move\"" : "";
+      echo "<li class=\"file-row rail-{$data['rail']}" . ($data['name'] != $zip_name ? " pack-member" : "") . "\" data-code=\"{$data['code']}\" data-id=\"{$data['id']}\"{$draggable}>";
       if ($can_edit) {
         echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
       }

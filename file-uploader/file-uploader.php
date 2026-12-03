@@ -70,6 +70,7 @@
   process_files_convert();
   maintain_trash();
   process_files_bulk();
+  process_files_move();
   process_link_add();
   process_link_remove();
   process_birthday();
@@ -77,7 +78,7 @@
   if ($reload_time > 0) {
     $js_onload .= "setup_next_reload();";
   }
-  $js_onload .= "document.body.ondragover = function(e){e.preventDefault();document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"block\";};";
+  $js_onload .= "document.body.ondragover = upload_dragover;";
   $js_onload .= "document.body.ondrop = file_uploader_screen;";
   $js_onload .= "document.body.onmouseover = function(){document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"none\";};";
   if ($user_name != "public" && $public_mode == false) {
@@ -111,7 +112,7 @@
   if (isset($_GET['embed'])) {
     // Embedded upload button (LaTeX editor): only file drop handling, no messages.
     $js_init .= "embed_mode = true;";
-    $js_onload = "document.body.ondragover = function(e){e.preventDefault();document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"block\";};";
+    $js_onload = "document.body.ondragover = upload_dragover;";
     $js_onload .= "document.body.ondrop = file_uploader_screen;";
     $js_onload .= "document.body.ondragleave = function(e){if (!e.relatedTarget) document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"none\";};";
     foreach ($warn as $w) {

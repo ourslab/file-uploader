@@ -32,12 +32,14 @@
     echo "</li>";
     $query = sql_select("SentFiles", "tag", "tag!='$file_tag'", "tag desc");
     while($data = sql_data($query)){
-      echo "<li>";
+      // Files can be dragged onto a tag to move them there.
+      $removable = is_removable_file($data['tag']) ? "1" : "0";
+      echo "<li class=\"drop-tag\" data-drop-tag=\"{$data['tag']}\" data-removable=\"{$removable}\">";
       echo "<img class=\"tag-icon\" src=\"/favicon.ico\" alt=\"\">";
       echo "<a href=\"/file-uploader/?tag={$data['tag']}\">{$data['tag']}</a>";
       echo "</li>";
     }
-    echo "<li class=\"action\"><a onclick=\"change_tag()\">+ Create a new tag</a></li>";
+    echo "<li class=\"action drop-tag\" data-drop-new-tag=\"1\"><a onclick=\"change_tag()\">+ Create a new tag</a></li>";
     echo "<li class=\"hide\"><a onclick=\"change_user_name()\">Change username</a></li>";
     global $admin;
     if ($admin) {

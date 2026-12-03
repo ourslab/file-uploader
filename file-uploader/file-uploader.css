@@ -1066,3 +1066,49 @@ body.embed #busy {
 body.embed #busy-text {
   display: none;
 }
+
+/* ---------- Moving files by drag and drop ---------- */
+.file-row[draggable="true"] {
+  cursor: grab;
+}
+.file-row[draggable="true"] .file-actions,
+.file-row[draggable="true"] input,
+.file-row[draggable="true"] .file-name {
+  cursor: auto;
+}
+.file-row[draggable="true"] .file-name {
+  cursor: pointer;
+}
+#drag-ghost {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  max-width: 280px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* While dragging, keep the sidebar open and show where files can go. */
+body.moving-files #side-bar {
+  width: var(--sidebar-w) !important;
+}
+body.moving-files #side-bar > div {
+  display: block !important;
+}
+body.moving-files .drop-tag {
+  outline: 1px dashed rgb(255 255 255 / 0.25);
+  outline-offset: -1px;
+}
+.tags-list > ul > li.drop-over {
+  background: var(--accent);
+  outline: none;
+}
+.tags-list > ul > li.drop-over > a {
+  color: #fff;
+}
+
