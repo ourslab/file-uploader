@@ -92,7 +92,7 @@
       'zip-tex'       => ['label' => 'Compile all TeX in ZIP',    'exts' => ['zip'],        'group' => false],
       'pdf-compress'  => ['label' => 'Compress PDF',              'exts' => ['pdf'],        'group' => false],
       'pdf-merge'     => ['label' => 'Merge PDFs of this upload', 'exts' => ['pdf'],        'group' => true],
-      'img-web'       => ['label' => "Compress for upload (≤ {$image_size_limit_mb} MB)", 'exts' => $img_web_exts, 'group' => false],
+      'img-web'       => ['label' => "Compress (≤ {$image_size_limit_mb} MB)", 'exts' => $img_web_exts, 'group' => false],
       'img-eps'       => ['label' => 'Convert to EPS',            'exts' => $img_src_exts,  'group' => false],
       'img-resize'    => ['label' => 'Resize (1024px JPG)',       'exts' => $img_src_exts,  'group' => false],
       'img-autolevel' => ['label' => 'Auto level',                'exts' => $img_src_exts,  'group' => false],

@@ -20,7 +20,7 @@
   // File conversion is always available, except when an upload code is given (?code=).
   $convert_enabled = true;
   $files_per_page = intval(sql_data(sql_select("ServerConfig", "*", "name='files_per_page'"))['value']);
-  // Upper limit for "Compress for upload" (e.g. the WordPress media upload limit).
+  // Upper limit for the image "Compress (≤ N MB)" conversion (e.g. the WordPress media upload limit).
   $image_size_limit_mb = 10;
   if ($data = sql_data(sql_select("ServerConfig", "*", "name='image_size_limit_mb'"))) {
     $image_size_limit_mb = max(0.1, floatval($data['value']));
