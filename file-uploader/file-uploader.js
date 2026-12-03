@@ -869,6 +869,64 @@ function setup_move_drag() {
   }, true);
 }
 
+// ---- Messages get out of the way ----
+// The messages sit at the bottom right. When the mouse comes near them there, they move
+// to the bottom left (next to the side bar) and stay there, so they can still be
+// clicked away; once the mouse has been away from them for 2 seconds they go back.
+function setup_info_dodge() {
+  let info = document.getElementById("info");
+  if (!info || embed_mode) {
+    return;
+  }
+  const MARGIN = 48;
+  let moved = false;
+  let back_timer = null;
+  let frame = null;
+  let near = (x, y) => {
+    let r = info.getBoundingClientRect();
+    return r.height > 0 && x > r.left - MARGIN && x < r.right + MARGIN && y > r.top - MARGIN && y < r.bottom + MARGIN;
+  };
+  let place = () => {
+    if (!moved) {
+      info.style.transform = "";
+      return;
+    }
+    // From its place at the right edge to just right of the side bar.
+    let body = document.getElementById("body");
+    let left = (body ? body.getBoundingClientRect().left : 0) + 20;
+    // offsetLeft is the place before the transform, also in the middle of the animation.
+    info.style.transform = `translateX(${Math.min(0, left - info.offsetLeft)}px)`;
+  };
+  document.addEventListener("mousemove", e => {
+    if (frame) {
+      return;
+    }
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      let is_near = near(e.clientX, e.clientY);
+      if (!moved && is_near) {
+        moved = true;
+        place();
+      }
+      if (moved) {
+        clearTimeout(back_timer);
+        back_timer = is_near ? null : setTimeout(() => {
+          moved = false;
+          place();
+        }, 2000);
+      }
+    });
+  });
+  document.addEventListener("mouseleave", () => {
+    clearTimeout(back_timer);
+    moved = false;
+    place();
+  });
+  window.addEventListener("resize", place);
+  // Messages added or removed change the width.
+  new MutationObserver(place).observe(info, { childList: true, subtree: true });
+}
+
 // ---- Image preview on hover ----
 let preview_timer = null;
 let preview_target = null;
@@ -932,6 +990,7 @@ function setup_preview() {
 
 window.addEventListener("load", function() {
   setup_preview();
+  setup_info_dodge();
   setup_move_drag();
   apply_collapsed_codes();
   // Only one convert menu open at a time; clicking elsewhere closes it.

@@ -848,6 +848,7 @@ svg {
   bottom: 20px;
   z-index: 900;
   max-width: min(420px, calc(100vw - 40px));
+  transition: transform 0.25s ease;
 }
 #info > ul {
   display: flex;
