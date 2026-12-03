@@ -314,10 +314,17 @@ img.message-avatar {
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.message-file-icon {
+.message-file-ext {
   flex: none;
-  width: 18px;
-  height: 18px;
+  min-width: 36px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 0.68em;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-align: center;
 }
 .message-file-name {
   min-width: 0;
