@@ -127,9 +127,6 @@ function create_form_input(name, value) {
   form_input.value = value;
   return form_input;
 }
-function zip(code) {
-  ajax_post_action({ "zip": code });
-}
 function show_background(url, update=true) {
   if (update) {
     background_url = url;
@@ -437,25 +434,16 @@ function update_selection() {
   }
 }
 // Highlight the files of one upload (same code) and dim the rest.
-// members_only limits it to the files Pack would zip (not the ZIP itself).
-function highlight_code(el, members_only) {
+function code_highlight(el) {
   let panel = document.querySelector("#body .panel");
   if (!panel) {
     return;
   }
   let code = el ? el.closest(".file-row").dataset.code : null;
-  panel.classList.toggle("pack-preview", code !== null);
+  panel.classList.toggle("code-preview", code !== null);
   panel.querySelectorAll(".file-row").forEach(row => {
-    let hit = code !== null && row.dataset.code === code && (!members_only || row.classList.contains("pack-member"));
-    row.classList.toggle("pack-target", hit);
+    row.classList.toggle("code-target", code !== null && row.dataset.code === code);
   });
-}
-// Hovering a Pack button highlights the files of that upload that go into the ZIP.
-function pack_highlight(button) {
-  highlight_code(button, true);
-}
-function code_highlight(el) {
-  highlight_code(el, false);
 }
 // ---- Collapsing uploads ----
 // Collapsed uploads are remembered per browser (a convenience only).
@@ -519,7 +507,7 @@ function files_action(action, ids) {
       return;
     }
   }
-  ajax_post_action({ [action]: ids.join(",") });
+  ajax_post_action({ [action]: ids.join(",") }, action == "files-pack" ? "Packing..." : null);
 }
 function bulk_action(action) {
   files_action(action, selected_ids());

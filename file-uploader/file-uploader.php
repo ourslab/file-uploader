@@ -65,7 +65,7 @@
   }
   process_backgrounds_set();
   process_backgrounds_reset();
-  process_files_zip($file_tag);
+  process_files_pack($file_tag);
   process_files_sent($file_tag, $code);
   process_files_convert();
   maintain_trash();

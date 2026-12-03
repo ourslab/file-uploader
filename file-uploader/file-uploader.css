@@ -486,7 +486,7 @@ svg {
   display: none;
 }
 .code-rail:hover::before,
-.pack-target .code-rail::before {
+.code-target .code-rail::before {
   border-color: var(--accent);
 }
 .rail-toggle {
@@ -549,12 +549,12 @@ svg {
   color: var(--accent-text);
   text-decoration-style: solid;
 }
-/* Hovering Pack (or an upload date) shows which files belong to that upload. */
-.pack-preview .file-row {
+/* Hovering a bracket or an upload date shows which files belong to that upload. */
+.code-preview .file-row {
   opacity: 0.35;
   transition: opacity 0.12s, background 0.12s;
 }
-.pack-preview .file-row.pack-target {
+.code-preview .file-row.code-target {
   opacity: 1;
   background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);

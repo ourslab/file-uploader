@@ -23,54 +23,64 @@
       unlink($data['path']);
     }
   }
-  // Pack = zip the active files of one upload (same code), i.e. exactly the rows
-  // that light up in the files list when hovering a Pack button.
-  function pack_members($code, $tag) {
-    $zip_name = "{$code}.zip";
-    $members = array();
-    $query = sql_select("SentFiles", "*", "stt=1 AND code='{$code}' AND tag='{$tag}'", "id ASC");
-    while ($data = sql_data($query)) {
-      if ($data['name'] != $zip_name) {
-        $members[] = $data;
-      }
-    }
-    return $members;
-  }
-  function process_files_zip($zip_tag) {
-    if (empty($_POST['zip'])) {
+  // POST files-pack (comma separated ids): zip the selected files, whatever upload
+  // they belong to, into packed_<date>.zip as a new upload of the current tag.
+  function process_files_pack($file_tag) {
+    if (empty($_POST['files-pack'])) {
       return;
     }
     global $msg, $warn, $error_popups, $conv_errors;
-    $zip_code = safe_str($_POST['zip']);
-    $zip_name = "{$zip_code}.zip";
-    $members = pack_members($zip_code, $zip_tag);
-    if (count($members) == 0) {
-      array_push($warn, "There is no file to pack in this upload.");
-      return;
-    }
-    $dir = dirname($members[0]['path']);
-    $names = array();
-    foreach ($members as $data) {
-      if (dirname($data['path']) == $dir && is_file($data['path'])) {
-        $names[] = escapeshellarg($data['name']);
+    $members = array();
+    foreach (parse_ids($_POST['files-pack']) as $id) {
+      $data = sql_data(sql_select("SentFiles", "*", "id={$id}"));
+      if ($data && is_file($data['path'])) {
+        $members[] = $data;
       }
     }
+    if (count($members) == 0) {
+      array_push($warn, "None of the selected files exist on the server.");
+      return;
+    }
+    while (1) {
+      $code = date("YmdHis");
+      if (sql_select("SentFiles", "id", "code='{$code}'")->rowCount() == 0) {
+        break;
+      }
+      sleep(1);
+    }
+    $dst_dir = "files/{$file_tag}/{$code}";
+    $zip_name = "packed_{$code}.zip";
+    mkdir($dst_dir, 0755, true);
+    // Link the files into a staging directory under unique names, so files with the
+    // same name from different uploads do not collide inside the ZIP.
+    $stage = "{$dst_dir}/_pack";
+    mkdir($stage, 0755);
+    $used = array();
+    foreach ($members as $data) {
+      $name = $data['name'];
+      $stem = file_stem_of($name);
+      $ext = pathinfo($name, PATHINFO_EXTENSION);
+      for ($i = 2; isset($used[$name]); $i++) {
+        $name = $ext === "" ? "{$stem} ({$i})" : "{$stem} ({$i}).{$ext}";
+      }
+      $used[$name] = true;
+      symlink(realpath($data['path']), "{$stage}/{$name}");
+    }
     $cwd = getcwd();
-    chdir($dir);
-    if (is_file($zip_name)) {
-      unlink($zip_name);
-    }
+    chdir($stage);
     $conv_errors = array();
-    $ok = count($names) > 0 && sh("zip -q " . escapeshellarg($zip_name) . " " . implode(" ", $names));
-    if ($ok) {
-      register_output($dir, $zip_name, $zip_code, $zip_tag);
-    }
+    $ok = sh("zip -q " . escapeshellarg("../{$zip_name}") . " " . implode(" ", array_map('escapeshellarg', array_keys($used))));
     chdir($cwd);
+    exec("rm -rf " . escapeshellarg($stage));
     if ($ok) {
-      array_push($msg, "Packed " . plural_files(count($names)) . " into {$zip_name}.");
+      chdir($dst_dir);
+      register_output($dst_dir, $zip_name, $code, $file_tag);
+      chdir($cwd);
+      array_push($msg, "Packed " . plural_files(count($members)) . " into {$zip_name}.");
     } else {
+      @rmdir($dst_dir);
       array_push($warn, "Pack failed.");
-      array_push($error_popups, ["Pack failed: {$zip_name}", count($names) == 0 ? "No file of this upload exists on the server." : implode("\n\n", $conv_errors)]);
+      array_push($error_popups, ["Pack failed: {$zip_name}", implode("\n\n", $conv_errors)]);
     }
   }
   function process_files_sent($file_tag, $code) {
@@ -388,6 +398,7 @@
         echo "<button type=\"button\" class=\"btn\" onclick=\"bulk_action('files-restore')\">Restore</button>";
         echo "<button type=\"button\" class=\"btn btn-danger\" onclick=\"bulk_action('files-purge')\">Delete permanently</button>";
       } else {
+        echo "<button type=\"button\" class=\"btn\" title=\"Zip the selected files into one ZIP\" onclick=\"bulk_action('files-pack')\">Pack</button>";
         echo "<button type=\"button\" class=\"btn btn-danger\" onclick=\"bulk_action('files-trash')\">Move to trash</button>";
       }
       echo "</div>";
@@ -407,12 +418,8 @@
     // on the left can mark each upload. The query is id DESC, so the first time a code
     // appears is its newest file.
     $by_code = array();
-    $pack_counts = array();
     while ($data = sql_data($query)) {
       $by_code[$data['code']][] = $data;
-      if ($data['name'] != "{$data['code']}.zip") {
-        $pack_counts[$data['code']] = ($pack_counts[$data['code']] ?? 0) + 1;
-      }
     }
     $rows = array();
     foreach ($by_code as $code_rows) {
@@ -425,7 +432,6 @@
     }
     echo "<ul class=\"file-list\">";
     foreach ($rows as $data) {
-      $zip_name = "{$data['code']}.zip";
       $file_ext = file_ext_of($data['name']);
       $kind = file_kind_of($file_ext);
       $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
@@ -440,7 +446,7 @@
         $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
       }
       $draggable = $can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move\"" : "";
-      echo "<li class=\"file-row rail-{$data['rail']}" . ($data['name'] != $zip_name ? " pack-member" : "") . "\" data-code=\"{$data['code']}\" data-id=\"{$data['id']}\"{$draggable}>";
+      echo "<li class=\"file-row rail-{$data['rail']}\" data-code=\"{$data['code']}\" data-id=\"{$data['id']}\"{$draggable}>";
       if ($can_edit) {
         echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
       }
@@ -477,10 +483,6 @@
           echo "<button type=\"button\" class=\"btn\" onclick=\"set_background('/file-uploader/{$data['path']}')\">Set bg</button>";
         } else if ($convert_enabled && $file_ext == "tex") {
           echo "<a class=\"btn\" href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a>";
-        }
-        if (($pack_counts[$data['code']] ?? 0) > 0) {
-          $n = $pack_counts[$data['code']];
-          echo "<button type=\"button\" class=\"btn pack-btn\" title=\"Zip the " . plural_files($n) . " of this upload (highlighted) into {$zip_name}\" onclick=\"zip('{$data['code']}')\" onmouseenter=\"pack_highlight(this)\" onmouseleave=\"pack_highlight(null)\" onfocus=\"pack_highlight(this)\" onblur=\"pack_highlight(null)\">Pack</button>";
         }
       }
       echo "</div>";
