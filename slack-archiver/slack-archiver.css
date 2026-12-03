@@ -70,6 +70,19 @@ body {
   background-color: #1a1d21;
 }
 
+.archive-notice {
+  margin: 12px 20px 0;
+  padding: 8px 12px;
+  border: 1px solid #5c4a1f;
+  border-radius: 6px;
+  background-color: #2b2416;
+  color: #e3c27a;
+  font-size: 0.85em;
+}
+.archive-notice a {
+  margin-left: 6px;
+  color: #ffd58a;
+}
 .message-list {
   padding: 20px 0;
   display: flex;
