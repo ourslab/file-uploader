@@ -64,8 +64,24 @@ CREATE TABLE `SlackUsers` (
   `id` int NOT NULL AUTO_INCREMENT,
   `user_id` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
   `user_name` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  `icon_url` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=50 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- Written by slack-api-archiver (favorite-configurations/scripts), which also adds
+-- missing tables and columns at start-up.
+CREATE TABLE `SlackArchivedData` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  `channel` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  `text` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  `name` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  `data` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  `date` varchar(10) DEFAULT NULL,
+  `time` varchar(8) DEFAULT NULL,
+  `thread_ts` varchar(32) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE `Users` (
   `id` int NOT NULL AUTO_INCREMENT,
