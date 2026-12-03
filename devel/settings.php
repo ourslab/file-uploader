@@ -23,12 +23,4 @@
   if ($data = sql_data(sql_select("ServerConfig", "*", "name='trash_retention_days'"))) {
     $trash_retention_days = max(1, intval($data['value']));
   }
-  $enabled_conversions = "tex-pdf:zip-tex:pdf-compress:pdf-merge:img-eps:img-merge-pdf";
-  if ($data = sql_data(sql_select("ServerConfig", "*", "name='enabled_conversions'"))) {
-    $trash_retention_days = 7;
-  if ($data = sql_data(sql_select("ServerConfig", "*", "name='trash_retention_days'"))) {
-    $trash_retention_days = max(1, intval($data['value']));
-  }
-  $enabled_conversions = $data['value'];
-  }
 ?>

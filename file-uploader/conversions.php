@@ -1,8 +1,7 @@
 <?php
   // On-demand file conversions.
   // Uploading never converts anything; users pick a conversion from the files list.
-  // Which conversions exist on this server is controlled by the ServerConfig entry
-  // "enabled_conversions" (colon separated ids, default set in devel/settings.php).
+  // Every conversion below is always available.
 
   // Run a shell command; on failure keep its output so it can be shown in an error popup.
   $conv_errors = array();
@@ -40,17 +39,6 @@
       'img-merge-pdf' => ['label' => 'Merge images into PDF',     'exts' => $img_src_exts,  'group' => true],
     ];
   }
-  function get_enabled_conversions() {
-    global $enabled_conversions;
-    $all = get_conversions();
-    $enabled = array();
-    foreach (explode(":", $enabled_conversions) as $id) {
-      if (isset($all[$id])) {
-        $enabled[$id] = $all[$id];
-      }
-    }
-    return $enabled;
-  }
   function file_ext_of($name) {
     return strtolower(pathinfo($name, PATHINFO_EXTENSION));
   }
@@ -76,7 +64,7 @@
   function get_conversions_for($data) {
     $ext = file_ext_of($data['name']);
     $result = array();
-    foreach (get_enabled_conversions() as $id => $conv) {
+    foreach (get_conversions() as $id => $conv) {
       if (!in_array($ext, $conv['exts'])) {
         continue;
       }
