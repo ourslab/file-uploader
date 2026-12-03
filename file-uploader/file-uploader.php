@@ -1,5 +1,6 @@
 <?php
   include(dirname(__FILE__)."/show-tags-list.php");
+  include(dirname(__FILE__)."/conversions.php");
   include(dirname(__FILE__)."/show-files-list.php");
   include(dirname(__FILE__)."/show-backgrounds-list.php");
   include(dirname(__FILE__)."/show-birthdays-list.php");
@@ -8,13 +9,13 @@
   } else {
     $js_onload .= "show_background(\"{$background_url}\");";
   }
-  function show_body($files_per_page, $show_all, $file_tag) {
+  function show_body($files_per_page, $show_trash, $file_tag) {
     if (isset($_GET['birthday'])) {
       show_birthday_list();
     } else if (isset($_GET['background-reset'])) {
       show_backgrounds_list();
     } else {
-      show_files_list($files_per_page, $show_all, $file_tag);
+      show_files_list($files_per_page, $show_trash, $file_tag);
     }
   }
   if (!empty($_GET['tag'])) {
@@ -45,28 +46,11 @@
       }
     }
   }
-  if (isset($_GET['show-less'])) {
-    $show_all = false;
-    $show_mode_img = "/file-uploader/show-less.png";
-    $show_mode_url = get_temp_full_url(null, null, 'show-less');
-  } else {
-    $show_all = true;
-    $show_mode_img = "/file-uploader/show-all.png";
-    $show_mode_url = get_temp_full_url('show-less', null, null);
-  }
+  $show_trash = isset($_GET['trash']);
   if (isset($_GET['background-reset'])) {
     $background_reset_url = get_temp_full_url(null, null, 'background-reset');
   } else {
     $background_reset_url = get_temp_full_url('background-reset', null, null);
-  }
-  if (!isset($_GET['generate']) && (isset($_GET['no-generate']) || $generate_enabled == false)) {
-    $generate_enabled = false;
-    $generate_mode_img = "/file-uploader/nogenerate.png";
-    $generate_mode_url = get_temp_full_url('generate', null, 'no-generate');
-  } else {
-    $generate_enabled = true;
-    $generate_mode_img = "/file-uploader/generate.png";
-    $generate_mode_url = get_temp_full_url('no-generate', null, 'generate');
   }
   if (isset($_GET['birthday'])) {
     $birthday_url = get_temp_full_url(null, null, "birthday");
@@ -76,9 +60,10 @@
   process_backgrounds_set();
   process_backgrounds_reset();
   process_files_zip($file_tag);
-  process_files_sent($file_tag, $code, $generate_enabled);
-  process_files_revive($file_tag);
-  process_files_remove($file_tag);
+  process_files_sent($file_tag, $code);
+  process_files_convert();
+  maintain_trash();
+  process_files_bulk();
   process_link_add();
   process_link_remove();
   process_birthday();
@@ -104,14 +89,18 @@
     $js_init .= "is_removable_tag = false;";
   }
   $js_init .= "user_name = \"{$user_name}\";";
-  for ($i = 0; $i < count($msg); $i++) {
-    $js_onload .= "add_message(\"{$msg[$i]}\");";
+  $js_flags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP;
+  foreach ($msg as $m) {
+    $js_onload .= "add_message(" . json_encode($m, $js_flags) . ");";
   }
-  for ($i = 0; $i < count($warn); $i++) {
-    $js_onload .= "add_warning(\"{$warn[$i]}\");";
+  foreach ($warn as $w) {
+    $js_onload .= "add_warning(" . json_encode($w, $js_flags) . ");";
   }
-  for ($i = 0; $i < count($notice); $i++) {
-    $js_onload .= "add_notice(\"{$notice[$i][0]}\", \"{$notice[$i][1]}\", 0);";
+  foreach ($notice as $n) {
+    $js_onload .= "add_notice(" . json_encode($n[0], $js_flags) . ", " . json_encode($n[1], $js_flags) . ", 0);";
+  }
+  foreach ($error_popups as $e) {
+    $js_onload .= "show_error_popup(" . json_encode($e[0], $js_flags) . ", " . json_encode($e[1], $js_flags) . ");";
   }
   if (isset($_GET['embed'])) {
     $js_onload = "";

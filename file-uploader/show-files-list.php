@@ -13,6 +13,16 @@
     }
     return FALSE;
   }
+  // Delete a record, and its file only when no other record still points at it.
+  // Older versions could create several records for one overwritten file (e.g. compressed.pdf).
+  function remove_file_record($data) {
+    $file_id = intval($data['id']);
+    sql_delete("SentFiles", "id={$file_id}");
+    $query = sql_select("SentFiles", "id", "path='{$data['path']}'");
+    if ($query->rowCount() == 0 && is_file($data['path'])) {
+      unlink($data['path']);
+    }
+  }
   function process_files_zip($zip_tag) {
     if (!empty($_POST['zip'])) {
       $zip_code = safe_str($_POST['zip']);
@@ -22,93 +32,15 @@
       exec("rm -rf {$zip_name}");
       exec("zip {$zip_name} `ls | grep -v {$zip_name}`");
       chdir("../../../");
-      if (is_removable_file($zip_tag)) {
-        sql_update("SentFiles", "stt=0", "code='{$zip_code}'");
-      }
-      $query = sql_select("SentFiles", "*", "code='{$zip_code}' and name='{$zip_name}'");
-      if ($query->rowCount() == 0) {
+      $query = sql_select("SentFiles", "id", "code='{$zip_code}' and name='{$zip_name}'");
+      if ($data = sql_data($query)) {
+        sql_update("SentFiles", "stt=1", "id={$data['id']}");
+      } else {
         sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'$zip_name','$zip_path','$zip_code','$zip_tag',1");
       }
     }
   }
-  function process_files_sent_tex($dst_dir, $code, $file_tag, $files_tex) {
-    for ($a = 0; $a < count($files_tex); $a++) {
-      tex_compile($dst_dir, $files_tex[$a], $code, $file_tag);
-    }
-  }
-  function process_files_sent_pdf($dst_dir, $code, $file_tag, $files_pdf) {
-    if (count($files_pdf) > 1) {
-      $united_srcs = "";
-      for ($a = 0; $a < count($files_pdf); $a++) {
-        $pdf_resized = str_replace(".pdf", ".resized.pdf", $files_pdf[$a]);
-        exec("pdfjam --paper a4paper --no-landscape --fitpaper false --outfile {$pdf_resized} {$files_pdf[$a]}");
-        $united_srcs .= "{$pdf_resized} ";
-      }
-      $pdf_dst = "united_sorted_by_name.pdf";
-      exec("pdfjam --paper a4paper --no-landscape --fitpaper false --outfile {$pdf_dst} \$(ls *.resized.pdf)");
-      sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$pdf_dst}','{$dst_dir}/{$pdf_dst}','{$code}','{$file_tag}',1");
-      $pdf_dst = "united_sorted_by_sent.pdf";
-      exec("pdfjam --paper a4paper --no-landscape --fitpaper false --outfile {$pdf_dst} {$united_srcs}");
-      sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$pdf_dst}','{$dst_dir}/{$pdf_dst}','{$code}','{$file_tag}',1");
-      exec("rm -rf {$united_srcs}");
-    }
-    for ($a = 0; $a < count($files_pdf); $a++) {
-      $pdf_dst = "compressed.pdf";
-      exec("gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=/ebook -dNOPAUSE -dQUIET -dBATCH -sOutputFile={$pdf_dst} \"{$files_pdf[$a]}\"");
-      sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$pdf_dst}','{$dst_dir}/{$pdf_dst}','{$code}','{$file_tag}',1");
-    }
-  }
-  function process_files_sent_zip($dst_dir, $code, $file_tag, $files_zip) {
-    for ($a = 0; $a < count($files_zip); $a++) {
-      mkdir("_temp", 0755);
-      chdir("_temp");
-      exec("cp ../{$files_zip[$a]} ./");
-      exec("unzip {$files_zip[$a]}");
-      tex_compile_recursive($dst_dir, $code, $file_tag);
-      chdir("../");
-      exec("rm -rf _temp");
-    }
-  }
-  function process_files_sent_img($dst_dir, $code, $file_tag, $files_img) {
-    for($a = 0; $a < count($files_img); $a++){
-      $file_src = $files_img[$a];
-      $file_ext = explode('.', $file_src);
-      $file_ext = array_pop($file_ext);
-
-       $file_dst = str_replace($file_ext, "eps", $file_src);
-       exec("convert \"{$file_src}\" \"{$file_dst}\"");
-       sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_dst}','{$dst_dir}/{$file_dst}','{$code}','{$file_tag}',1");
-
-      // $file_dst = str_replace($file_ext, "resized.jpg", $file_src);
-      // exec("convert \"{$file_src}\" -resize 1024x \"{$file_dst}\"");
-      // sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_dst}','{$dst_dir}/{$file_dst}','{$code}','{$file_tag}',1");
-
-      // $file_dst = str_replace($file_ext, "auto-level.png", $file_src);
-      // exec("convert \"{$file_src}\" -auto-level \"{$file_dst}\"");
-      // sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_dst}','{$dst_dir}/{$file_dst}','{$code}','{$file_tag}',1");
-
-      // $file_dst = str_replace($file_ext, "negate.png", $file_src);
-      // exec("convert \"{$file_src}\" -negate \"{$file_dst}\"");
-      // sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_dst}','{$dst_dir}/{$file_dst}','{$code}','{$file_tag}',1");
-
-      // $file_dst = str_replace($file_ext, "color-convert.png", $file_src);
-      // exec("convert -fuzz 10% -fill \"#33ff33\" -opaque \"#00ff00\" \"{$file_src}\" \"{$file_dst}\"");
-      // exec("convert -fuzz 10% -fill \"#0378ed\" -opaque \"#0000ff\" \"{$file_dst}\" \"{$file_dst}\"");
-      // sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_dst}','{$dst_dir}/{$file_dst}','{$code}','{$file_tag}',1");
-    }
-    if (count($files_img) > 1) {
-      $united_srcs = "";
-      for ($a = 0; $a < count($files_img); $a++) {
-        exec("convert {$files_img[$a]} -density 300 -units pixelsperinch -resize 3840x {$files_img[$a]}.resized.pdf");
-        $united_srcs .= "{$files_img[$a]}.resized.pdf ";
-      }
-      $pdf_dst = "{$files_img[0]}.pdf";
-      exec("convert {$united_srcs} {$pdf_dst}");
-      sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$pdf_dst}','{$dst_dir}/{$pdf_dst}','{$code}','{$file_tag}',1");
-      exec("rm -rf {$united_srcs}");
-    }
-  }
-  function process_files_sent($file_tag, $code, $generate_enabled) {
+  function process_files_sent($file_tag, $code) {
     if (is_null($code)) {
       while (1) {
         $code = date("YmdHis");
@@ -127,19 +59,17 @@
       }
     }
     if (!empty($_FILES['files'])) {
-      $files_tex = array();
-      $files_pdf = array();
-      $files_zip = array();
-      $files_img = array();
       $dst_dir = "files/{$file_tag}/{$code}";
       if (is_dir($dst_dir) == false) {
         mkdir($dst_dir, 0755, true);
       }
       $files_count = 0;
+      $upload_errors = array();
       for ($a = 0; $a < count($_FILES['files']['name']); $a++) {
         $temp_path = $_FILES['files']['tmp_name'][$a];
         $file_name = safe_str($_FILES['files']['name'][$a]);
         if (is_uploaded_file($temp_path) == false) {
+          $upload_errors[] = "{$file_name}: upload error code {$_FILES['files']['error'][$a]}";
           continue;
         } else {
           $files_count += 1;
@@ -151,29 +81,17 @@
         }
         $file_path = "{$dst_dir}/{$file_name}";
         move_uploaded_file($temp_path, $file_path);
-        $query = sql_select("SentFiles", "*", "name='{$file_name}' and code='{$code}'");
-        if ($query->rowCount() == 0) {
+        $query = sql_select("SentFiles", "id", "name='{$file_name}' and code='{$code}'");
+        if ($data = sql_data($query)) {
+          sql_update("SentFiles", "stt=1", "id={$data['id']}");
+        } else {
           sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'$file_name','$file_path','$code','$file_tag',1");
         }
-        global $img_exts;
-        if ($generate_enabled == false) {
-          continue;
-        } else if ($file_ext == "tex") {
-          array_push($files_tex, $file_name);
-        } else if ($file_ext == "pdf") {
-          array_push($files_pdf, $file_name);
-        } else if ($file_ext == "zip") {
-          array_push($files_zip, $file_name);
-        } else if (in_array($file_ext, $img_exts)) {
-          array_push($files_img, $file_name);
-        }
       }
-      chdir($dst_dir);
-      process_files_sent_tex($dst_dir, $code, $file_tag, $files_tex);
-      process_files_sent_pdf($dst_dir, $code, $file_tag, $files_pdf);
-      process_files_sent_zip($dst_dir, $code, $file_tag, $files_zip);
-      process_files_sent_img($dst_dir, $code, $file_tag, $files_img);
-      chdir("../../../");
+      if (count($upload_errors) > 0) {
+        global $error_popups;
+        array_push($error_popups, ["Some files could not be uploaded", implode("\n", $upload_errors) . "\n\n(1: too large for upload_max_filesize, 2: too large for the form, 3: partial upload, 4: no file, 6: no temp dir, 7: cannot write to disk)"]);
+      }
       if ($files_count == 0) {
         global $warn;
         array_push($warn, "Some error occurred while submitting your file.");
@@ -186,69 +104,105 @@
       }
     }
   }
-  function process_files_revive($file_tag) {
-    if (!empty($_POST['revive'])) {
-      $file_id = intval($_POST['revive']);
-      $query = sql_select("SentFiles", "id,tag", "id={$file_id}");
-      if ($data = sql_data($query)) {
-        $file_tag = $data['tag'];
-        if (is_removable_file($file_tag)) {
-          sql_update("SentFiles", "stt=1", "id={$file_id}");
-          global $msg;
-          array_push($msg, "The file is revived.");
-        } else {
-          global $warn;
-          array_push($warn, "This operation is not permitted.");
+  // Hidden files (stt=0) are the trash. hidden_at records when a file entered it,
+  // and files older than $trash_retention_days are removed permanently.
+  function maintain_trash() {
+    global $DBH, $trash_retention_days, $warn, $admin;
+    static $column_ready = null;
+    if ($column_ready === null) {
+      try {
+        $column_ready = $DBH->query("SHOW COLUMNS FROM SentFiles LIKE 'hidden_at'")->rowCount() > 0;
+        if (!$column_ready) {
+          $DBH->query("ALTER TABLE SentFiles ADD COLUMN hidden_at DATETIME DEFAULT NULL");
+          $column_ready = true;
+        }
+      } catch (PDOException $e) {
+        $column_ready = false;
+        if ($admin) {
+          array_push($warn, "Trash auto-removal is off: cannot add SentFiles.hidden_at (" . $e->getMessage() . ")");
         }
       }
+    }
+    if (!$column_ready) {
+      return;
+    }
+    // Any code path may change stt; keep hidden_at in step with it.
+    sql_update("SentFiles", "hidden_at=NOW()", "stt=0 AND hidden_at IS NULL");
+    sql_update("SentFiles", "hidden_at=NULL", "stt=1 AND hidden_at IS NOT NULL");
+    $days = intval($trash_retention_days);
+    $query = sql_select("SentFiles", "*", "stt=0 AND hidden_at < NOW() - INTERVAL {$days} DAY");
+    while ($data = sql_data($query)) {
+      remove_file_record($data);
     }
   }
-  function process_files_remove($file_tag) {
-    if (!empty($_POST['remove'])) {
-      $file_id = intval($_POST['remove']);
-      $query = sql_select("SentFiles", "*", "id={$file_id}");
-      if ($data = sql_data($query)) {
-        if (is_removable_file($file_tag)) {
-          if (intval($data['stt']) == 0) {
-            sql_delete("SentFiles", "id={$file_id}");
-            unlink($data['path']);
-            global $msg;
-            array_push($msg, "The file is removed.");
-          } else {
-            sql_update("SentFiles", "stt=0", "id={$file_id}");
-            global $msg;
-            array_push($msg, "The file is not displayed.");
-          }
-        } else {
-          global $warn;
-          array_push($warn, "This operation is not permitted.");
-        }
+  function trash_ready() {
+    global $DBH;
+    static $ready = null;
+    if ($ready === null) {
+      $ready = $DBH->query("SHOW COLUMNS FROM SentFiles LIKE 'hidden_at'")->rowCount() > 0;
+    }
+    return $ready;
+  }
+  function parse_ids($str) {
+    $ids = array();
+    foreach (explode(",", $str) as $id) {
+      $id = intval($id);
+      if ($id > 0) {
+        $ids[] = $id;
       }
     }
-    if (isset($_POST['all-remove'])) {
-      if (is_removable_file($file_tag)) {
-        $query = sql_select("SentFiles", "*", "stt=0 and tag='{$file_tag}'");
-        $removed_count = $query->rowCount();
-        if ($removed_count > 0) {
-          while ($data = sql_data($query)) {
-            $file_id = intval($data['id']);
-            sql_delete("SentFiles", "id={$file_id}");
-            unlink($data['path']);
-          }
-          if ($removed_count == 1) {
-            global $msg;
-            array_push($msg, "Your hidden file is removed.");
-          } else {
-            global $msg;
-            array_push($msg, "Your hidden {$removed_count} files are removed.");
-          }
-        } else {
-          global $warn;
-          array_push($warn, "Your hidden file is not found.");
+    return array_values(array_unique($ids));
+  }
+  function plural_files($n) {
+    return $n == 1 ? "1 file" : "{$n} files";
+  }
+  // POST files-trash / files-restore / files-purge: comma separated record ids.
+  function process_files_bulk() {
+    global $msg, $warn, $trash_retention_days;
+    $actions = array('files-trash', 'files-restore', 'files-purge');
+    foreach ($actions as $action) {
+      if (empty($_POST[$action])) {
+        continue;
+      }
+      $done = 0;
+      $denied = 0;
+      foreach (parse_ids($_POST[$action]) as $id) {
+        $data = sql_data(sql_select("SentFiles", "*", "id={$id}"));
+        if (!$data) {
+          continue;
         }
-      } else {
-        global $warn;
-        array_push($warn, "You must enter your own page.");
+        if (!is_removable_file($data['tag'])) {
+          $denied++;
+          continue;
+        }
+        if ($action == 'files-trash' && intval($data['stt']) == 1) {
+          sql_update("SentFiles", "stt=0", "id={$id}");
+          if (trash_ready()) {
+            sql_update("SentFiles", "hidden_at=NOW()", "id={$id}");
+          }
+          $done++;
+        } else if ($action == 'files-restore' && intval($data['stt']) == 0) {
+          sql_update("SentFiles", "stt=1", "id={$id}");
+          if (trash_ready()) {
+            sql_update("SentFiles", "hidden_at=NULL", "id={$id}");
+          }
+          $done++;
+        } else if ($action == 'files-purge' && intval($data['stt']) == 0) {
+          remove_file_record($data);
+          $done++;
+        }
+      }
+      if ($done > 0) {
+        if ($action == 'files-trash') {
+          array_push($msg, plural_files($done) . " moved to the trash. They are deleted permanently after {$trash_retention_days} days.");
+        } else if ($action == 'files-restore') {
+          array_push($msg, plural_files($done) . " restored.");
+        } else {
+          array_push($msg, plural_files($done) . " deleted permanently.");
+        }
+      }
+      if ($denied > 0) {
+        array_push($warn, plural_files($denied) . " could not be changed: they belong to another user.");
       }
     }
   }
@@ -278,44 +232,122 @@
     echo "<a class=\"files-list-page-jump\" href=\"".get_temp_full_url('page', $files_list_next_page)."\">&gt;&gt;&gt; Next</a>";
     return [$files_count_start, $files_count_end];
   }
-  function show_files_list($files_per_page, $show_all, $file_tag) {
-    if ($show_all) {
-      $query = sql_select("SentFiles", "*", "tag='{$file_tag}'", "id DESC");
+  function file_kind_of($ext) {
+    global $img_exts;
+    if ($ext == "pdf") return "pdf";
+    if ($ext == "tex") return "tex";
+    if ($ext == "zip") return "zip";
+    if (in_array($ext, $img_exts)) return "img";
+    return "other";
+  }
+  function code_to_label($code) {
+    if (preg_match('/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})\d{2}$/', $code, $m)) {
+      return "{$m[1]}-{$m[2]}-{$m[3]} {$m[4]}:{$m[5]}";
+    }
+    return $code;
+  }
+  function show_convert_menu($data) {
+    $conversions = get_conversions_for($data);
+    if (count($conversions) == 0) {
+      return;
+    }
+    echo "<details class=\"menu\">";
+    echo "<summary class=\"btn btn-accent\">Convert</summary>";
+    echo "<div class=\"menu-list\">";
+    foreach ($conversions as $id => $conv) {
+      $hint = $conv['group'] ? "<small>uses every matching file of this upload</small>" : "";
+      echo "<button type=\"button\" onclick=\"file_convert({$data['id']}, '{$id}', this)\">{$conv['label']}{$hint}</button>";
+    }
+    echo "</div>";
+    echo "</details>";
+  }
+  function show_files_list($files_per_page, $show_trash, $file_tag) {
+    global $img_exts, $generate_enabled, $trash_retention_days;
+    $active_count = sql_select("SentFiles", "id", "stt=1 and tag='{$file_tag}'")->rowCount();
+    $trash_count = sql_select("SentFiles", "id", "stt=0 and tag='{$file_tag}'")->rowCount();
+    $days = intval($trash_retention_days);
+    if ($show_trash) {
+      $keys = trash_ready() ? "*, TIMESTAMPDIFF(HOUR, NOW(), hidden_at + INTERVAL {$days} DAY) AS purge_in_hours" : "*";
+      $query = sql_select("SentFiles", $keys, "stt=0 and tag='{$file_tag}'", "id DESC");
     } else {
       $query = sql_select("SentFiles", "*", "stt=1 and tag='{$file_tag}'", "id DESC");
     }
     $files_count = $query->rowCount();
-    //[$files_count_start, $files_count_end] = show_page_number($files_per_page, $file_tag, $files_count);
-    echo "<p></p>";
-    for ($a = 0; $data = sql_data($query); $a++) {
-      //if ($a >= $files_count_start && $a < $files_count_end) {
-        $file_ext = explode('.', $data['name']);
-        $file_ext = array_pop($file_ext);
-        echo "<ul>";
-        echo "<li class=\"files-list-id\">{$data['id']}</li>";
-        echo "<li class=\"files-list-link\"><a href=\"/file-uploader/{$data['path']}\" target=\"_blank\">{$data['name']}</a></li>";
-        global $img_exts, $generate_enabled;
-        if (in_array($file_ext, $img_exts)) {
-          echo "<li class=\"files-list-command\"><a onclick=\"set_background('/file-uploader/{$data['path']}')\">Set back</a></li>";
-        } else if ($generate_enabled == true && $file_ext == "tex") {
-          echo "<li class=\"files-list-command\"><a href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a></li>";
-        } else {
-          echo "<li class=\"files-list-command\"></li>";
-        }
-        if (intval($data['stt']) == 1) {
-          echo "<li class=\"files-list-command\">";
-          echo "<a onclick=\"file_remove({$data['id']})\">Hide</a>";
-          echo "<a onclick=\"zip('{$data['code']}')\">(Pack)</a>";
-          echo "</li>";
-          if ($show_all) {
-            echo "<li class=\"files-list-remove\"></li>";
-          }
-        } else {
-          echo "<li class=\"files-list-command\"><a onclick=\"file_revive({$data['id']})\">Revive</a></li>";
-          echo "<li class=\"files-list-remove\"><a onclick=\"file_remove({$data['id']})\">Remove</a></li>";
-        }
-        echo "</ul>";
-      //}
+    $can_edit = is_removable_file($file_tag);
+    $can_convert = $generate_enabled;
+    $files_url = get_temp_full_url(null, null, 'trash');
+    $trash_url = get_temp_full_url('trash', null, null);
+    echo "<section class=\"panel\" data-view=\"" . ($show_trash ? "trash" : "files") . "\">";
+    echo "<header class=\"panel-head\">";
+    if ($can_edit && $files_count > 0) {
+      echo "<input type=\"checkbox\" class=\"select-all\" title=\"Select all\" onchange=\"select_all(this)\">";
     }
+    echo "<h1>{$file_tag}</h1>";
+    echo "<nav class=\"tabs\">";
+    echo "<a class=\"tab" . ($show_trash ? "" : " is-active") . "\" href=\"{$files_url}\">Files <span>{$active_count}</span></a>";
+    echo "<a class=\"tab" . ($show_trash ? " is-active" : "") . "\" href=\"{$trash_url}\">Trash <span>{$trash_count}</span></a>";
+    echo "</nav>";
+    if ($can_edit) {
+      echo "<div class=\"bulk-actions\">";
+      echo "<span class=\"bulk-count\"></span>";
+      if ($show_trash) {
+        echo "<button type=\"button\" class=\"btn\" onclick=\"bulk_action('files-restore')\">Restore</button>";
+        echo "<button type=\"button\" class=\"btn btn-danger\" onclick=\"bulk_action('files-purge')\">Delete permanently</button>";
+      } else {
+        echo "<button type=\"button\" class=\"btn btn-danger\" onclick=\"bulk_action('files-trash')\">Move to trash</button>";
+      }
+      echo "</div>";
+    }
+    echo "</header>";
+    if ($show_trash) {
+      echo "<p class=\"panel-note\">Files in the trash are deleted permanently {$days} days after they were moved here.</p>";
+    }
+    if ($files_count == 0) {
+      if ($show_trash) {
+        echo "<p class=\"empty\">The trash is empty.</p>";
+      } else {
+        echo "<p class=\"empty\">No files yet. Drop files anywhere on this page, or use <b>Upload</b>.</p>";
+      }
+    }
+    echo "<ul class=\"file-list\">";
+    while ($data = sql_data($query)) {
+      $file_ext = file_ext_of($data['name']);
+      $kind = file_kind_of($file_ext);
+      $ext_label = $file_ext == "" ? "FILE" : strtoupper($file_ext);
+      $meta = "#{$data['id']} &middot; " . code_to_label($data['code']);
+      if ($show_trash && isset($data['purge_in_hours']) && $data['purge_in_hours'] !== null) {
+        $hours = max(0, intval($data['purge_in_hours']));
+        $meta .= " &middot; deleted in " . ($hours >= 48 ? floor($hours / 24) . " days" : "{$hours} h");
+      }
+      echo "<li class=\"file-row\">";
+      if ($can_edit) {
+        echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
+      }
+      echo "<span class=\"file-badge kind-{$kind}\">{$ext_label}</span>";
+      echo "<div class=\"file-main\">";
+      echo "<a class=\"file-name\" href=\"/file-uploader/{$data['path']}\" target=\"_blank\" title=\"{$data['name']}\">{$data['name']}</a>";
+      echo "<span class=\"file-meta\">{$meta}</span>";
+      echo "</div>";
+      echo "<div class=\"file-actions\">";
+      if ($show_trash) {
+        if ($can_edit) {
+          echo "<button type=\"button\" class=\"btn\" onclick=\"files_action('files-restore', [{$data['id']}])\">Restore</button>";
+        }
+      } else {
+        if ($can_convert) {
+          show_convert_menu($data);
+        }
+        if (in_array($file_ext, $img_exts)) {
+          echo "<button type=\"button\" class=\"btn\" onclick=\"set_background('/file-uploader/{$data['path']}')\">Set bg</button>";
+        } else if ($generate_enabled && $file_ext == "tex") {
+          echo "<a class=\"btn\" href=\"/latex-editor/?code={$data['code']}&top_level={$data['name']}\" target=\"_blank\">Editor</a>";
+        }
+        echo "<button type=\"button\" class=\"btn\" title=\"Zip every file of this upload\" onclick=\"zip('{$data['code']}')\">Pack</button>";
+      }
+      echo "</div>";
+      echo "</li>";
+    }
+    echo "</ul>";
+    echo "</section>";
   }
 ?>

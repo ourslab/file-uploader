@@ -7,13 +7,55 @@ let reload_event = null;
 let notice_cancel = false;
 let notice_event = null;
 let notice_hidden = null;
-function add_message(str) {
+let busy_count = 0;
+function add_info(str, cls) {
   let info = document.getElementById("info").children[0];
-  info.innerHTML += "<li><p class=\"msg\">"+str+"</p></li>";
+  let li = document.createElement("li");
+  li.title = "Click to dismiss";
+  li.innerHTML = "<p class=\""+cls+"\">"+str+"</p>";
+  li.onclick = function() { li.remove(); };
+  info.appendChild(li);
+  return li;
+}
+function add_message(str) {
+  add_info(str, "msg");
 }
 function add_warning(str) {
-  let info = document.getElementById("info").children[0];
-  info.innerHTML += "<li><p class=\"warn\">"+str+"</p></li>";
+  add_info(str, "warn");
+}
+function show_busy(text) {
+  busy_count++;
+  document.getElementById("busy-text").textContent = text;
+  document.getElementById("busy").classList.add("is-visible");
+}
+function hide_busy() {
+  busy_count = Math.max(0, busy_count - 1);
+  if (busy_count == 0) {
+    document.getElementById("busy").classList.remove("is-visible");
+  }
+}
+// Popup for command failures. Title and detail are shown as plain text.
+function show_error_popup(title, detail) {
+  let popup = document.getElementById("error-popup");
+  let pre = document.getElementById("error-popup-detail");
+  if (popup.classList.contains("is-visible")) {
+    pre.textContent += "\n\n----\n" + title + "\n" + (detail || "");
+    return;
+  }
+  document.getElementById("error-popup-title").textContent = title;
+  pre.textContent = detail || "(no output)";
+  popup.classList.add("is-visible");
+  reload_clear();
+}
+function close_error_popup() {
+  document.getElementById("error-popup").classList.remove("is-visible");
+  setup_next_reload();
+}
+function copy_error_popup() {
+  let text = document.getElementById("error-popup-title").textContent + "\n" + document.getElementById("error-popup-detail").textContent;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(text);
+  }
 }
 function add_notice(str, img, tried) {
   let color = ["rgb(250 50 100 / 0.7)", "rgb(250 250 50 / 0.7)"];
@@ -24,7 +66,7 @@ function add_notice(str, img, tried) {
     notice_cancel = true;
   };
   if (tried == 0) {
-    info.innerHTML += "<li><p class=\"notice\">"+str+"</p></li>";
+    add_info(str, "notice");
   }
   if (notice_cancel == false) {
     if (notice_event != null) {
@@ -146,41 +188,86 @@ async function file_uploader_screen(e) {
         document.getElementById("file-uploader-selector").files = e.dt.files; 
         file_send();
       } else {
-        add_warning(`Failed to send '${e.url}'`);
+        show_error_popup(`Failed to fetch '${e.url}'`, `HTTP ${e.status} ${e.statusText}`);
       }
     }
   }
 }
 
+// Fetch helper: a non-2xx response is shown in the error popup.
+function fetch_html(url, options) {
+  return fetch(url, options).then(response => response.text().then(text => {
+    if (!response.ok) {
+      let doc = new DOMParser().parseFromString(text, "text/html");
+      let detail = (doc.body ? doc.body.textContent : text).trim();
+      throw { popup: true, title: `Server error ${response.status} ${response.statusText}`, detail: detail };
+    }
+    return text;
+  }));
+}
+function show_fetch_error(label, err) {
+  if (err && err.popup) {
+    show_error_popup(label + ": " + err.title, err.detail);
+  } else {
+    show_error_popup(label, String(err));
+  }
+}
+function file_convert(file_id, conv_id, button) {
+  let menu = button ? button.closest("details") : null;
+  if (menu) {
+    menu.open = false;
+  }
+  if (!is_removable_tag) {
+    let proceed = confirm("You cannot remove the converted file. Would you still like to continue?");
+    if (!proceed) {
+      setup_next_reload();
+      return;
+    }
+  }
+  let label = button ? button.childNodes[0].textContent : conv_id;
+  ajax_post_action({ "convert": conv_id, "convert-file": file_id }, `${label}...`);
+}
+
 // Ajax post action helper
-function ajax_post_action(params) {
+function ajax_post_action(params, busy_text=null) {
   reload_clear();
   let formData = new FormData();
   for (let key in params) {
     formData.append(key, params[key]);
   }
   
+  if (busy_text) {
+    show_busy(busy_text);
+  }
   let url = location.href + (location.href.includes('?') ? '&' : '?') + 'ajax=1';
-  fetch(url, {
+  fetch_html(url, {
     method: 'POST',
     body: formData
   })
-  .then(response => response.text())
   .then(html => {
     update_body_html(html);
   })
   .catch(err => {
-    add_warning("Action failed: " + err);
+    show_fetch_error("Action failed", err);
     ajax_reload();
+  })
+  .finally(() => {
+    if (busy_text) {
+      hide_busy();
+    }
   });
 }
 
 // Ajax reload list
 function ajax_reload() {
   reload_clear();
+  // Do not rebuild the list while the user is choosing from a menu or waiting for a job.
+  if (busy_count > 0 || selected_ids().length > 0 || document.querySelector("#body details[open]") || document.getElementById("error-popup").classList.contains("is-visible")) {
+    setup_next_reload();
+    return;
+  }
   let url = location.href + (location.href.includes('?') ? '&' : '?') + 'ajax=1';
-  fetch(url)
-  .then(response => response.text())
+  fetch_html(url)
   .then(html => {
     update_body_html(html);
   })
@@ -214,10 +301,14 @@ function update_body_html(html) {
     if (data.notice) {
       data.notice.forEach(item => add_notice(item[0], item[1], 0));
     }
+    if (data.error) {
+      data.error.forEach(item => show_error_popup(item[0], item[1]));
+    }
     ajaxMessages.remove();
   }
   
   document.getElementById("body").innerHTML = doc.body.innerHTML;
+  last_checked = null;
   
   if (background_url) {
     show_background(background_url, false);
@@ -261,34 +352,83 @@ function file_send(e=null) {
     return;
   }
   
-  add_notice("Uploading...", "", 0);
-  
+  document.getElementById("file-uploader-screen").style["display"] = "none";
+  show_busy("Uploading...");
+
   let url = location.href + (location.href.includes('?') ? '&' : '?') + 'ajax=1';
-  fetch(url, {
+  fetch_html(url, {
     method: 'POST',
     body: formData
   })
-  .then(response => response.text())
   .then(html => {
     update_body_html(html);
-    document.getElementById("file-uploader-selector").value = "";
-    document.getElementById("file-uploader-screen-selector").value = "";
   })
   .catch(err => {
-    add_warning("Upload failed: " + err);
+    show_fetch_error("Upload failed", err);
     ajax_reload();
+  })
+  .finally(() => {
+    hide_busy();
+    document.getElementById("file-uploader-selector").value = "";
+    document.getElementById("file-uploader-screen-selector").value = "";
   });
 }
-function file_remove(file_id) {
-  ajax_post_action({ "remove": file_id });
+// ---- Selection and bulk actions ----
+let last_checked = null;
+function file_checks() {
+  return Array.from(document.querySelectorAll("#body .file-check"));
 }
-function file_all_remove() {
-  if (confirm("Are you sure you want to remove all files?")) {
-    ajax_post_action({ "all-remove": "" });
+function selected_ids() {
+  return file_checks().filter(c => c.checked).map(c => c.value);
+}
+function update_selection() {
+  let checks = file_checks();
+  let n = checks.filter(c => c.checked).length;
+  checks.forEach(c => c.closest(".file-row").classList.toggle("is-selected", c.checked));
+  let panel = document.querySelector("#body .panel");
+  if (panel) {
+    panel.classList.toggle("has-selection", n > 0);
+    let count = panel.querySelector(".bulk-count");
+    if (count) {
+      count.textContent = `${n} selected`;
+    }
+    let all = panel.querySelector(".select-all");
+    if (all) {
+      all.checked = n > 0 && n == checks.length;
+      all.indeterminate = n > 0 && n < checks.length;
+    }
   }
 }
-function file_revive(file_id) {
-  ajax_post_action({ "revive": file_id });
+function select_all(box) {
+  file_checks().forEach(c => c.checked = box.checked);
+  update_selection();
+}
+// Shift+click selects the range from the previously clicked checkbox.
+function file_check_click(e, box) {
+  let checks = file_checks();
+  if (e.shiftKey && last_checked && last_checked !== box) {
+    let a = checks.indexOf(last_checked);
+    let b = checks.indexOf(box);
+    if (a >= 0 && b >= 0) {
+      checks.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(c => c.checked = box.checked);
+    }
+  }
+  last_checked = box;
+  update_selection();
+}
+function files_action(action, ids) {
+  if (ids.length == 0) {
+    return;
+  }
+  if (action == "files-purge") {
+    if (!confirm(`Delete ${ids.length} file(s) permanently? This cannot be undone.`)) {
+      return;
+    }
+  }
+  ajax_post_action({ [action]: ids.join(",") });
+}
+function bulk_action(action) {
+  files_action(action, selected_ids());
 }
 function change_user_name() {
   let new_name = prompt("New user name");
@@ -393,6 +533,36 @@ function birthday_edit(name, date, favorite, remove=false, editdate=true) {
   }
 }
 window.addEventListener("load", function() {
+  // Only one convert menu open at a time; clicking elsewhere closes it.
+  document.addEventListener("click", function(e) {
+    document.querySelectorAll("#body details.menu[open]").forEach(menu => {
+      if (!menu.contains(e.target)) {
+        menu.open = false;
+      }
+    });
+  });
+  // Keep an opened convert menu inside the viewport (narrow screens).
+  document.addEventListener("toggle", function(e) {
+    let menu = e.target;
+    if (!(menu instanceof HTMLDetailsElement) || !menu.open) {
+      return;
+    }
+    let list = menu.querySelector(".menu-list");
+    if (!list) {
+      return;
+    }
+    list.style.right = "";
+    let rect = list.getBoundingClientRect();
+    if (rect.left < 8) {
+      list.style.right = `${rect.left - 8}px`;
+    }
+  }, true);
+  document.addEventListener("keydown", function(e) {
+    if (e.key == "Escape") {
+      close_error_popup();
+      document.querySelectorAll("#body details.menu[open]").forEach(menu => menu.open = false);
+    }
+  });
   document.getElementById("file-uploader-selector").addEventListener("click", reload_clear);
   document.getElementById("file-uploader-selector").addEventListener("change", file_send);
   document.getElementById("file-uploader-screen-selector").addEventListener("change", file_send);

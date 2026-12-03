@@ -3,14 +3,30 @@
   include(dirname(__FILE__)."/file-uploader.php");
 
   if (isset($_GET['ajax'])) {
-    show_body($files_per_page, $show_all, $file_tag);
-    echo "<div id='ajax-messages' style='display:none;' data-messages='" . htmlspecialchars(json_encode(array('msg' => $msg, 'warn' => $warn, 'notice' => $notice)), ENT_QUOTES, 'UTF-8') . "'></div>";
+    show_body($files_per_page, $show_trash, $file_tag);
+    echo "<div id='ajax-messages' style='display:none;' data-messages='" . htmlspecialchars(json_encode(array('msg' => $msg, 'warn' => $warn, 'notice' => $notice, 'error' => $error_popups)), ENT_QUOTES, 'UTF-8') . "'></div>";
     exit;
   }
+?>
+<?php
+  function icon($name) {
+    $paths = array(
+      'upload'   => '<path d="M12 16V4m0 0-5 5m5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+      'image'    => '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+      'images'   => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+      'cake'     => '<path d="M4 20V13a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M2 20h20M4 15c2 1.5 4 1.5 6 0s4-1.5 6 0 4 1.5 4 0"/><path d="M12 11V7m0-4 1 2-1 2-1-2z"/>',
+    );
+    return "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{$paths[$name]}</svg>";
+  }
+  $on_birthday = isset($_GET['birthday']);
+  $on_backgrounds = isset($_GET['background-reset']);
+  $on_files = !$on_birthday && !$on_backgrounds;
 ?>
 <!DOCTYPE html>
 <html lang="ja">
   <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>File uploader</title>
     <link rel="icon" href="/favicon.ico">
     <link rel="stylesheet" href="/file-uploader/file-uploader.css">
@@ -27,16 +43,27 @@
   <body>
     <div id="info"><ul></ul></div>
     <div id="notice"><p></p></div>
+    <div id="busy" role="status" aria-live="polite"><span class="spinner"></span><span id="busy-text">Working...</span></div>
+    <div id="error-popup" role="alertdialog" aria-modal="true" aria-labelledby="error-popup-title">
+      <div class="error-popup-box">
+        <h2 id="error-popup-title">Error</h2>
+        <pre id="error-popup-detail"></pre>
+        <div class="error-popup-actions">
+          <button type="button" class="btn" onclick="copy_error_popup()">Copy</button>
+          <button type="button" class="btn btn-primary" onclick="close_error_popup()">Close</button>
+        </div>
+      </div>
+    </div>
     <div id="file-uploader-screen">
       <label class="overlap">
-        <img src="/file-uploader/upload-file.png">
+        <span class="drop-hint"><?php echo icon('upload'); ?><span>Drop files to upload</span></span>
         <input type="file" id="file-uploader-screen-selector" class="contents" name="files[]" multiple>
       </label>
     </div>
     <div id="side-bar">
       <div class="logo">
         <a href="/file-uploader/">
-          <img src="/file-uploader/logo.png">
+          <img src="/file-uploader/logo.png" alt="File uploader">
         </a>
       </div>
       <div class="tags-list">
@@ -47,46 +74,33 @@
     <div id="top-bar">
       <ul>
         <li>
-          <label id="file-uploader-form-label" class="overlap">
-            <form id="file-uploader-form" method="POST" enctype="multipart/form-data" action="<?php echo get_full_url(); ?>">
-              <img src="/file-uploader/upload-file.png">
-              <input type="file" id="file-uploader-selector" class="contents" name="files[]" multiple>
-            </form>
-          </label>
+          <form id="file-uploader-form" method="POST" enctype="multipart/form-data" action="<?php echo get_full_url(); ?>">
+            <label id="file-uploader-form-label" class="tb-btn tb-primary">
+              <?php echo icon('upload'); ?><span>Upload</span>
+              <input type="file" id="file-uploader-selector" name="files[]" multiple>
+            </label>
+          </form>
         </li>
+        <li class="tb-sep"></li>
         <li>
-          <a href="<?php echo $show_mode_url; ?>">
-            <img src="<?php echo $show_mode_img; ?>">
+          <a class="tb-btn" onclick="set_background()" title="Add a background image by URL">
+            <?php echo icon('image'); ?><span>Add background</span>
           </a>
         </li>
         <li>
-          <a onclick="file_all_remove()">
-            <img src="/file-uploader/all-remove.png">
-          </a>
-        <li>
-          <a href="<?php echo $generate_mode_url; ?>">
-            <img src="<?php echo $generate_mode_img; ?>">
+          <a class="tb-btn<?php echo $on_backgrounds ? ' is-active' : ''; ?>" href="<?php echo $background_reset_url; ?>">
+            <?php echo icon('images'); ?><span>Backgrounds</span>
           </a>
         </li>
         <li>
-          <a onclick="set_background()">
-            <img src="/file-uploader/set-background.png">
-          </a>
-        </li>
-        <li>
-          <a href="<?php echo $background_reset_url; ?>">
-            <img src="/file-uploader/reset-background.png">
-          </a>
-        </li>
-        <li>
-          <a href="<?php echo $birthday_url; ?>">
-            <img src="/file-uploader/birthday.png">
+          <a class="tb-btn<?php echo $on_birthday ? ' is-active' : ''; ?>" href="<?php echo $birthday_url; ?>">
+            <?php echo icon('cake'); ?><span>Birthdays</span>
           </a>
         </li>
       </ul>
     </div>
     <div id="body">
-      <?php show_body($files_per_page, $show_all, $file_tag); ?>
-    </div>    
+      <?php show_body($files_per_page, $show_trash, $file_tag); ?>
+    </div>
   </body>
 </html>

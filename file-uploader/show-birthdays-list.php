@@ -78,25 +78,28 @@
     echo "<li class=\"birthday-list-favorite\">{$favorite}</li>";
     echo "<li class=\"birthday-list-command\">";
     if ($year != "" && $month != "" && $day != "") {
-      echo "<a onclick=\"birthday_edit('{$name}','{$year}-{$month}-{$day}','$favorite')\">【Edit】</a>";
-      echo "<a onclick=\"birthday_edit('{$name}','{$year}-{$month}-{$day}','$favorite',false,false)\"> 【EditFav.】</a>";
+      echo "<a class=\"btn\" onclick=\"birthday_edit('{$name}','{$year}-{$month}-{$day}','$favorite')\">Edit</a>";
+      echo "<a class=\"btn\" onclick=\"birthday_edit('{$name}','{$year}-{$month}-{$day}','$favorite',false,false)\">Edit fav.</a>";
     } else {
-      echo "<a onclick=\"birthday_edit('','','')\">Add</a>";
+      echo "<a class=\"btn btn-primary\" onclick=\"birthday_edit('','','')\">Add birthday</a>";
     }
     echo "</li>";
     echo "<li class=\"birthday-list-remove\">";
     if ($year !== null && $month !== null && $day !== null) {
-      echo "<a onclick=\"birthday_edit('{$name}','','',true)\">Remove</a>";
+      echo "<a class=\"btn btn-danger\" onclick=\"birthday_edit('{$name}','','',true)\">Remove</a>";
     }
     echo "</li>";
     echo "</ul>";
   }
   function show_birthday_list() {
-    echo "<br>";
+    echo "<section class=\"panel panel-table\">";
+    echo "<header class=\"panel-head\"><h1>Birthdays</h1></header>";
+    echo "<ul class=\"birthday-list list-head\"><li class=\"birthday-list-id\">#</li><li class=\"birthday-list-name\">Name</li><li class=\"birthday-list-year\">Year</li><li class=\"birthday-list-month\">M</li><li class=\"birthday-list-day\">D</li><li class=\"birthday-list-favorite\">Favorite</li><li class=\"birthday-list-command\"></li><li class=\"birthday-list-remove\"></li></ul>";
     $query = sql_select("Birthday", "*", "", "month, day");
     while ($data = sql_data($query)) {
       show_birthday_list_row($data['id'], $data['user_name'], $data['year'], $data['month'], $data['day'], $data['favorite']);
     }
     show_birthday_list_row();
+    echo "</section>";
   }
 ?>

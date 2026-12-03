@@ -36,16 +36,21 @@
       $background_user = "Unknown";
     }
     echo "<ul class=\"backgrounds-list\">";
+    echo "<li class=\"backgrounds-list-thumb\"><img src=\"{$background_url}\" alt=\"\" loading=\"lazy\"></li>";
     echo "<li class=\"backgrounds-list-user\">{$background_user}</li>";
-    echo "<li class=\"backgrounds-list-url\"><a href=\"{$background_url}\">{$background_url}</a></li>";
+    echo "<li class=\"backgrounds-list-url\"><a href=\"{$background_url}\" target=\"_blank\" title=\"{$background_url}\">{$background_url}</a></li>";
     echo "<li class=\"backgrounds-list-note\">{$background_note}</li>";
-    echo "<li class=\"backgrounds-list-command\"><a onclick=\"background_reset({$background_id})\">Reset</a></li>";
+    echo "<li class=\"backgrounds-list-command\"><a class=\"btn btn-danger\" onclick=\"background_reset({$background_id})\">Remove</a></li>";
     echo "</ul>";
   }
   function show_backgrounds_list() {
+    echo "<section class=\"panel panel-table\">";
+    echo "<header class=\"panel-head\"><h1>Backgrounds</h1></header>";
+    echo "<ul class=\"backgrounds-list list-head\"><li class=\"backgrounds-list-thumb\"></li><li class=\"backgrounds-list-user\">User</li><li class=\"backgrounds-list-url\">URL</li><li class=\"backgrounds-list-note\">Note</li><li class=\"backgrounds-list-command\"></li></ul>";
     $query = sql_select("Backgrounds");
     while ($data = sql_data($query)) {
       show_backgrounds_list_row($data['id'], $data['user_id'], $data['url'], $data['note']);
     }
+    echo "</section>";
   }
 ?>
