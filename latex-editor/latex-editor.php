@@ -1,6 +1,13 @@
 <?php
+  // Backend of the LaTeX editor. Files live in /file-uploader/files/<tag>/<code>/,
+  // where <tag> is the tag of the upload code (same rule as the file uploader).
+  //
+  //   GET  ?code=&top_level=&api=state            -> JSON project state
+  //   POST ?code=&top_level=&api=save  file_name, file_data
+  //                                               -> writes the file, compiles, JSON state
+  //   POST ?code=&top_level=&api=compile          -> compiles, JSON state
   function is_removable() {
-    global $file_tag, $user_name, $Admin;
+    global $file_tag, $user_name, $admin;
     $query = sql_select("Users", "*", "name='{$file_tag}'");
     if ($query->rowCount() == 0) {
       return TRUE;
@@ -8,121 +15,146 @@
       return TRUE;
     } else if ($file_tag == "public") {
       return TRUE;
-    } else if ($Admin) {
+    } else if ($admin) {
       return TRUE;
     }
     return FALSE;
   }
-  function show_files() {
-    global $img_exts, $img_dir, $code;
-    $files_image = array();
-    $files_others = array();
-    $query = sql_select("SentFiles", "*", "code='{$code}'");
-    while ($data = $query->fetch(PDO::FETCH_ASSOC)) {
-      $flag_others = true;
-      $ary = explode('.', $data['name']);
-      $file_ext = $ary[count($ary) - 1];
-      for ($a = 0; $a < count($img_exts); $a++) {
-        if ($file_ext == $img_exts[$a]) {
-          array_push($files_image, $data['name']);
-          $flag_others = false;
-          break;
-        }
-      }
-      if ($flag_others) {
-        array_push($files_others, $data['name']);
-      }
+  function editor_file_kind($name) {
+    global $img_exts;
+    $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    if (in_array($ext, $img_exts)) {
+      return "image";
     }
-    echo "<details><summary><img src=\"/favicon.ico\"></img>{$img_dir}</summary><ul>";
-    for ($a = 0; $a < count($files_image); $a++) {
-      echo "<li><ul>";
-      echo "<li><img src=\"/favicon.ico\"></img></li>";
-      echo "<li><a onclick=\"\">{$files_image[$a]}</a></li>";
-      echo "</ul></li>";
+    if (in_array($ext, ["pdf", "zip", "dvi", "gz", "docx", "xlsx", "pptx"])) {
+      return "binary";
     }
-    echo "</ul></details>";
-    echo "<ul>";
-    for ($a = 0; $a < count($files_others); $a++) {
-      echo "<li><ul>";
-      echo "<li><img src=\"/favicon.ico\"></img></li>";
-      echo "<li><a onclick=\"file_get('{$files_others[$a]}')\">{$files_others[$a]}</a></li>";
-      echo "</ul></li>";
-    }
-    echo "</ul>";
-    echo "<ul><li><ul>";
-    echo "<li><img src=\"/favicon.ico\"></img></li>";
-    echo "<li><a onclick=\"file_get()\">New File</a></li>";
-    echo "</ul></li></ul>";
-    echo "</ul>";
-    echo "<ul><li><ul>";
-    echo "<li><img src=\"/favicon.ico\"></img></li>";
-    echo "<li><a onclick=\"editor_reset()\">Reset</a></li>";
-    echo "</ul></li></ul>";
+    return "text";
   }
+  function editor_state($extra=array()) {
+    global $code, $file_tag, $top_level, $dir_name;
+    $base_url = "/file-uploader/{$dir_name}";
+    $stem = pathinfo($top_level, PATHINFO_FILENAME);
+    $out_name = "{$stem}.out.txt";
+    $pdf_name = "{$stem}.pdf";
+    $files = array();
+    $seen = array();
+    $query = sql_select("SentFiles", "*", "code='{$code}' AND tag='{$file_tag}' AND stt=1", "name ASC");
+    while ($data = sql_data($query)) {
+      if (isset($seen[$data['name']]) || $data['name'] == $out_name) {
+        continue;
+      }
+      $seen[$data['name']] = true;
+      $files[] = array(
+        "name" => unsafe_str($data['name']),
+        "kind" => editor_file_kind($data['name']),
+        "url" => "{$base_url}/{$data['name']}",
+      );
+    }
+    $disk = "../file-uploader/{$dir_name}";
+    $pdf = null;
+    if (is_file("{$disk}/{$pdf_name}")) {
+      $pdf = array("url" => "{$base_url}/{$pdf_name}", "mtime" => filemtime("{$disk}/{$pdf_name}"));
+    }
+    $log = null;
+    if (is_file("{$disk}/{$out_name}")) {
+      $text = file_get_contents("{$disk}/{$out_name}", false, null, max(0, filesize("{$disk}/{$out_name}") - 400000));
+      $log = array("url" => "{$base_url}/{$out_name}", "text" => $text);
+    }
+    return array_merge(array(
+      "code" => $code,
+      "tag" => $file_tag,
+      "top_level" => unsafe_str($top_level),
+      "writable" => is_removable(),
+      "files" => $files,
+      "pdf" => $pdf,
+      "log" => $log,
+    ), $extra);
+  }
+  function editor_compile() {
+    global $code, $file_tag, $top_level, $dir_name, $img_dir, $img_exts;
+    $cwd = getcwd();
+    chdir("../file-uploader/{$dir_name}");
+    // Images are referenced as <img_dir>/<name>; link them there during the compile.
+    exec("mkdir -p " . escapeshellarg($img_dir));
+    chdir($img_dir);
+    foreach ($img_exts as $ext) {
+      if (glob("../*.{$ext}")) {
+        exec("ln -sf ../*.{$ext} .");
+      }
+    }
+    chdir("../");
+    $started = time();
+    $result_code = tex_compile($dir_name, $top_level, $code, $file_tag, false);
+    exec("rm -rf " . escapeshellarg($img_dir));
+    $pdf_name = pathinfo($top_level, PATHINFO_FILENAME) . ".pdf";
+    clearstatcache();
+    $pdf_made = is_file($pdf_name) && filemtime($pdf_name) >= $started - 1;
+    chdir($cwd);
+    return array("compiled" => true, "error" => $result_code != 0 || !$pdf_made, "pdf_updated" => $pdf_made);
+  }
+  function json_out($data) {
+    header("Content-Type: application/json; charset=utf-8");
+    header("Cache-Control: no-store");
+    // TeX logs are not always valid UTF-8.
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+  }
+
   $js_init = "";
-  $js_onload = "";
   $code = "";
   if (!empty($_GET['code'])) {
     $code = safe_str($_GET['code']);
-    $js_init .= "editor.code = \"{$code}\";";
-    // Get file tag associated with the code
     $query = sql_select("SentFiles", "tag", "code='{$code}'");
-    if ($data = $query->fetch(PDO::FETCH_ASSOC)) {
+    if ($data = sql_data($query)) {
       $file_tag = $data['tag'];
     } else {
       $file_tag = $user_name;
     }
-    $js_init .= "editor.tag = \"{$file_tag}\";";
+  } else {
+    redirect("/", 301);
+  }
+  if (!empty($_GET['top_level'])) {
+    $top_level = safe_str($_GET['top_level']);
   } else {
     redirect("/", 301);
   }
   $img_dir = "fig";
   if (!empty($_GET['img_dir'])) {
-    $img_dir = safe_str($_GET['img_dir']);
+    $img_dir = str_replace(array("/", "\\", ".."), "", safe_str($_GET['img_dir']));
   }
-  if (!empty($_GET['top_level'])) {
-    $top_level = safe_str($_GET['top_level']);
-    $js_init .= "editor.top_level = \"{$top_level}\";";
-  } else {
-    redirect("/", 301);
+  $dir_name = "files/{$file_tag}/{$code}";
+
+  $api = isset($_GET['api']) ? $_GET['api'] : "";
+  if ($api == "state") {
+    json_out(editor_state());
   }
-  if (!empty($_POST['file_name'])) {
-    $query = sql_select("SentFiles", "*", "code='{$code}'");
-    if ($data = $query->fetch(PDO::FETCH_ASSOC)) {
-      $file_tag = $data['tag'];
-    } else {
-      $file_tag = $user_name;
+  if ($api == "save" || $api == "compile") {
+    if (!is_removable()) {
+      json_out(editor_state(array("compiled" => false, "error" => true, "message" => "This project belongs to another user; it is read-only.")));
     }
-    $dir_name = "files/{$file_tag}/{$code}";
-    exec("mkdir -p ../file-uploader/{$dir_name}");
-    chdir("../file-uploader/{$dir_name}");
-    exec("mkdir -p {$img_dir}");
-    chdir($img_dir);
-    for ($a = 0; $a < count($img_exts); $a++) {
-      if (glob("../*.{$img_exts[$a]}")) {
-        exec("ln -s ../*.{$img_exts[$a]} .");
+    if ($api == "save" && !empty($_POST['file_name'])) {
+      $file_name = safe_str($_POST['file_name']);
+      if (preg_match('#[/\\\\]#', $file_name) || $file_name == "." || $file_name == "..") {
+        json_out(editor_state(array("compiled" => false, "error" => true, "message" => "Invalid file name.")));
       }
-    }
-    chdir("../");
-    
-    $file_name = safe_str($_POST['file_name']);
-    $file_data = str_replace("\r", "\n", str_replace("\r\n", "\n", $_POST['file_data']));
-    if (is_removable()) {
+      $file_data = str_replace("\r", "\n", str_replace("\r\n", "\n", $_POST['file_data']));
+      exec("mkdir -p " . escapeshellarg("../file-uploader/{$dir_name}"));
+      file_put_contents("../file-uploader/{$dir_name}/{$file_name}", $file_data);
       $file_path = "{$dir_name}/{$file_name}";
-      $query = sql_select("SentFiles", "*", "code='{$code}' and name='{$file_name}'");
-      if ($query->rowCount() == 0) {
-        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'$file_name','$file_path','$code','$file_tag',1"); 
+      $query = sql_select("SentFiles", "id", "code='{$code}' AND tag='{$file_tag}' AND name='{$file_name}'");
+      if ($data = sql_data($query)) {
+        sql_update("SentFiles", "stt=1", "id={$data['id']}");
+      } else {
+        sql_insert("SentFiles", "id,name,path,code,tag,stt", "0,'{$file_name}','{$file_path}','{$code}','{$file_tag}',1");
       }
-      $file = fopen("{$file_name}", "w");
-      fwrite($file, $file_data);
-      fclose($file);
-      $result_code = tex_compile($dir_name, $top_level, $code, $file_tag, false);
-      exec("rm -rf {$img_dir}");
-      show_files();
-      if ($result_code) {
-        echo "<!-- error -->";
-      } 
     }
-    exit;
+    json_out(editor_state(editor_compile()));
   }
+
+  $js_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP;
+  $js_init .= "editor.code = " . json_encode($code, $js_flags) . ";";
+  $js_init .= "editor.tag = " . json_encode($file_tag, $js_flags) . ";";
+  $js_init .= "editor.top_level = " . json_encode(unsafe_str($top_level), $js_flags) . ";";
+  $js_init .= "editor.img_dir = " . json_encode($img_dir, $js_flags) . ";";
 ?>
