@@ -18,6 +18,49 @@
     );
     return "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{$paths[$name]}</svg>";
   }
+  if (isset($_GET['embed'])) {
+    // Compact upload button embedded by the LaTeX editor (an iframe of about 120x50).
+    // After an upload the page reloads, which fires the iframe's load event the editor
+    // listens to and makes it recompile.
+?>
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <title>Upload</title>
+    <link rel="stylesheet" href="/file-uploader/file-uploader.css">
+    <script type="text/javascript" src="/file-uploader/file-uploader.js"></script>
+    <script type="text/javascript">
+      <?php echo $js_init; ?>
+      window.onload = function() {
+        <?php echo $js_onload; ?>
+      }
+    </script>
+  </head>
+  <body class="embed">
+    <div id="info" hidden><ul></ul></div>
+    <div id="notice" hidden><p></p></div>
+    <div id="busy" role="status"><span class="spinner"></span><span id="busy-text"></span></div>
+    <div id="preview" hidden><img alt=""><span></span></div>
+    <div id="error-popup" hidden><h2 id="error-popup-title"></h2><pre id="error-popup-detail"></pre></div>
+    <div id="file-uploader-screen">
+      <label class="overlap">
+        <span class="drop-hint"><?php echo icon('upload'); ?><span>Drop</span></span>
+        <input type="file" id="file-uploader-screen-selector" class="contents" name="files[]" multiple>
+      </label>
+    </div>
+    <form id="file-uploader-form" method="POST" enctype="multipart/form-data" action="<?php echo get_full_url(); ?>">
+      <label id="file-uploader-form-label" class="tb-btn tb-primary" title="Upload files into this LaTeX project (or drop them here)">
+        <?php echo icon('upload'); ?><span>Upload</span>
+        <input type="file" id="file-uploader-selector" name="files[]" multiple>
+      </label>
+    </form>
+    <div id="body" hidden></div>
+  </body>
+</html>
+<?php
+    exit;
+  }
   $on_birthday = isset($_GET['birthday']);
   $on_backgrounds = isset($_GET['background-reset']);
   $on_files = !$on_birthday && !$on_backgrounds;

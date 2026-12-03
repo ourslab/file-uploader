@@ -87,6 +87,10 @@
       $query = sql_select("SentFiles", "tag", "code='{$code}'");
       if ($data = sql_data($query)) {
         if (is_removable_file($data['tag']) == false) {
+          if (!empty($_FILES['files'])) {
+            global $warn;
+            array_push($warn, "You cannot upload into this upload code: it belongs to another user.");
+          }
           return null;
         }
       }

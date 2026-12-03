@@ -958,3 +958,44 @@ svg {
     display: none;
   }
 }
+
+/* ---------- Embedded upload button (LaTeX editor iframe) ---------- */
+body.embed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  background: transparent;
+}
+body.embed form {
+  margin: 0;
+}
+body.embed #file-uploader-screen {
+  padding: 0;
+}
+body.embed #file-uploader-screen > label {
+  border-width: 2px;
+  border-radius: 8px;
+}
+body.embed .drop-hint {
+  flex-direction: row;
+  gap: 6px;
+  font-size: 14px;
+}
+body.embed .drop-hint svg {
+  width: 18px;
+  height: 18px;
+}
+body.embed #busy {
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  transform: none;
+  justify-content: center;
+  border-radius: 8px;
+  padding: 0;
+}
+body.embed #busy-text {
+  display: none;
+}

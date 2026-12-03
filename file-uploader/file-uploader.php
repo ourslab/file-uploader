@@ -32,18 +32,24 @@
       $file_tag = $user_name;
     }
   }
+  // ?code= uploads into an existing upload (used by the LaTeX editor, which embeds
+  // this page with &embed). Codes are timestamps (YmdHis) or the older xxx-xxx-xxx form.
   $code = null;
   if (!empty($_GET['code'])) {
     $code_specified = safe_str($_GET['code']);
-    $ary = str_split($code_specified);
-    if (count($ary) == 11 || $ary[3] == '-' || $ary[7] == '-') {
-      $ary = explode('-', "$code_specified");
-      if (count($ary) == 3 || ctype_alnum($ary[0]) || ctype_alnum($ary[1]) || ctype_alnum($ary[2])) {
-        $code = $code_specified;
-        $convert_enabled = false;
+    if (preg_match('/^[0-9]{14}$|^[0-9A-Za-z]{3}-[0-9A-Za-z]{3}-[0-9A-Za-z]{3}$/', $code_specified)) {
+      $code = $code_specified;
+      $convert_enabled = false;
+      // Store files where the LaTeX editor looks for them: files/<tag of the code>/<code>.
+      if ($data = sql_data(sql_select("SentFiles", "tag", "code='{$code}'"))) {
+        $file_tag = $data['tag'];
+      }
+      if (!isset($_GET['embed'])) {
         array_push($msg, "The File upload code is manually specified as {$code}.");
         array_push($notice, ["You cannot convert files in this mode.", ""]);
       }
+    } else {
+      array_push($warn, "The upload code is invalid and was ignored.");
     }
   }
   $show_trash = isset($_GET['trash']);
@@ -103,6 +109,13 @@
     $js_onload .= "show_error_popup(" . json_encode($e[0], $js_flags) . ", " . json_encode($e[1], $js_flags) . ");";
   }
   if (isset($_GET['embed'])) {
-    $js_onload = "";
+    // Embedded upload button (LaTeX editor): only file drop handling, no messages.
+    $js_init .= "embed_mode = true;";
+    $js_onload = "document.body.ondragover = function(e){e.preventDefault();document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"block\";};";
+    $js_onload .= "document.body.ondrop = file_uploader_screen;";
+    $js_onload .= "document.body.ondragleave = function(e){if (!e.relatedTarget) document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"none\";};";
+    foreach ($warn as $w) {
+      $js_onload .= "add_warning(" . json_encode($w, $js_flags) . ");";
+    }
   }
 ?>

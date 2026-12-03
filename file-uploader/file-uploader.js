@@ -8,7 +8,15 @@ let notice_cancel = false;
 let notice_event = null;
 let notice_hidden = null;
 let busy_count = 0;
+let embed_mode = false;
 function add_info(str, cls) {
+  if (embed_mode) {
+    // The embedded upload button is too small to show messages; only warnings matter.
+    if (cls == "warn") {
+      alert(new DOMParser().parseFromString(str, "text/html").body.textContent);
+    }
+    return null;
+  }
   let info = document.getElementById("info").children[0];
   let li = document.createElement("li");
   li.title = "Click to dismiss";
@@ -36,6 +44,10 @@ function hide_busy() {
 }
 // Popup for command failures. Title and detail are shown as plain text.
 function show_error_popup(title, detail) {
+  if (embed_mode) {
+    alert(title + "\n\n" + (detail || ""));
+    return;
+  }
   let popup = document.getElementById("error-popup");
   let pre = document.getElementById("error-popup-detail");
   if (popup.classList.contains("is-visible")) {
@@ -48,6 +60,9 @@ function show_error_popup(title, detail) {
   reload_clear();
 }
 function close_error_popup() {
+  if (embed_mode) {
+    return;
+  }
   document.getElementById("error-popup").classList.remove("is-visible");
   setup_next_reload();
 }
@@ -363,6 +378,10 @@ function file_send(e=null) {
   })
   .then(html => {
     update_body_html(html);
+    if (embed_mode) {
+      // Reloading fires the iframe load event; the LaTeX editor recompiles on it.
+      location.reload();
+    }
   })
   .catch(err => {
     show_fetch_error("Upload failed", err);
