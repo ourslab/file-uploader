@@ -111,17 +111,47 @@
     $color = substr(md5($user), 0, 6);
     return "<div class=\"message-avatar\" style=\"background-color: #{$color};\">{$letter}</div>";
   }
-  function format_slack_text($raw) {
-    $text = safe_str(replace_user_id($raw));
-    // Convert Slack format links <URL|Text> to HTML anchor tags
-    $text = preg_replace('/&lt;(https?:\/\/(?:(?!&lt;)(?!&gt;)[^|])+)\|((?:(?!&gt;).)+?)&gt;/', '<a href="$1" target="_blank" rel="noopener noreferrer">$2</a>', $text);
-    // Convert Slack format links <URL> to HTML anchor tags
-    $text = preg_replace('/&lt;(https?:\/\/(?:(?!&lt;)(?!&gt;)[^|\s])+)&gt;/', '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>', $text);
-    // Convert Slack format email links <mailto:email|Text> to HTML anchor tags
-    $text = preg_replace('/&lt;(mailto:(?:(?!&lt;)(?!&gt;)[^|])+)\|((?:(?!&gt;).)+?)&gt;/', '<a href="$1">$2</a>', $text);
-    // Convert Slack format email links <mailto:email> to HTML anchor tags
-    $text = preg_replace('/&lt;(mailto:(?:(?!&lt;)(?!&gt;)[^|\s])+)&gt;/', '<a href="$1">$1</a>', $text);
-    return $text;
+  // Icon for an attachment: a document in the colour of its kind, with a mark for it.
+  function file_type_icon($ext) {
+    $kinds = array(
+      'pdf'     => array('#e5484d', array('pdf')),
+      'image'   => array('#12a594', array('jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'heic', 'tif', 'tiff', 'eps', 'ico')),
+      'video'   => array('#8e4ec6', array('mp4', 'mov', 'avi', 'mkv', 'webm', 'm4v', 'wmv')),
+      'audio'   => array('#d6409f', array('mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg')),
+      'archive' => array('#a18072', array('zip', 'gz', 'tgz', 'tar', '7z', 'rar', 'bz2', 'xz')),
+      'sheet'   => array('#2f9e44', array('xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'ods', 'numbers')),
+      'slides'  => array('#f76b15', array('ppt', 'pptx', 'key', 'odp')),
+      'doc'     => array('#3e63dd', array('doc', 'docx', 'odt', 'rtf', 'pages')),
+      'code'    => array('#0090ff', array('tex', 'bib', 'sty', 'cls', 'py', 'js', 'ts', 'c', 'h', 'cpp', 'hpp', 'java', 'm', 'r', 'sh', 'php', 'html', 'css', 'json', 'xml', 'yml', 'yaml', 'ipynb', 'go', 'rs')),
+      'text'    => array('#8b8d98', array('txt', 'md', 'log', 'out')),
+    );
+    $kind = 'other';
+    $color = '#8b8d98';
+    foreach ($kinds as $name => $info) {
+      if (in_array($ext, $info[1])) {
+        $kind = $name;
+        $color = $info[0];
+        break;
+      }
+    }
+    $marks = array(
+      'pdf'     => '<path d="M9 13h6M9 16h6M9 19h4"/>',
+      'image'   => '<path d="M8.5 19l2.5-3.5 2 2.5 1.5-2 2 3z" fill="#fff" stroke="none"/><circle cx="10" cy="12.5" r="1.2" fill="#fff" stroke="none"/>',
+      'video'   => '<path d="M10.5 12.5v6l5-3z" fill="#fff" stroke="none"/>',
+      'audio'   => '<path d="M14.5 12v5.2"/><circle cx="12.6" cy="17.6" r="1.8" fill="#fff" stroke="none"/><path d="M14.5 12l2 1"/>',
+      'archive' => '<path d="M12 4v2M12 8v2M12 12v2"/><rect x="10.5" y="15" width="3" height="4" rx="0.8"/>',
+      'sheet'   => '<path d="M8.5 12.5h7v6.5h-7zM8.5 15.7h7M12 12.5v6.5"/>',
+      'slides'  => '<rect x="8.5" y="12.5" width="7" height="5" rx="0.6"/><path d="M12 17.5v2"/>',
+      'doc'     => '<path d="M9 12.5h6M9 15h6M9 17.5h6M9 20h3.5"/>',
+      'code'    => '<path d="M10.5 13l-2.5 2.5 2.5 2.5M13.5 13l2.5 2.5-2.5 2.5"/>',
+      'text'    => '<path d="M9 13h6M9 16h6M9 19h4"/>',
+      'other'   => '<path d="M9 14h6M9 17h4"/>',
+    );
+    return "<svg class=\"message-file-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">"
+      . "<path d=\"M5.5 2.5h9l5 5v14h-14z\" fill=\"{$color}\"/>"
+      . "<path d=\"M14.5 2.5v5h5\" fill=\"rgba(255,255,255,0.35)\"/>"
+      . "<g fill=\"none\" stroke=\"#fff\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{$marks[$kind]}</g>"
+      . "</svg>";
   }
   function render_message($msg, $class, $icons) {
     $user = $msg['user'];
@@ -136,7 +166,9 @@
     echo "      <span class=\"message-timestamp\"><a href=\"/slack-archiver/#{$time_stamp}\">{$msg['date']} {$display_time}</a></span>";
     echo "    </div>";
     if ($msg['text'] !== "") {
-      echo "    <div class=\"message-text\">" . format_slack_text($msg['text']) . "</div>";
+      // Plain text here; quotes, lists, code and links are formatted by slack-archiver.js.
+      $text = htmlspecialchars(unsafe_str(replace_user_id($msg['text'])), ENT_QUOTES, "UTF-8");
+      echo "    <div class=\"message-text\" data-mrkdwn>{$text}</div>";
     }
     // Attachments sit side by side under the text; long names are shortened, the full
     // name is shown on hover.
@@ -150,7 +182,7 @@
         $image = in_array($ext, $image_extensions);
         $class_attr = $image ? "message-file message-file-image" : "message-file";
         $preview = $image ? " data-preview-url=\"{$file_url}\"" : "";
-        echo "<a class=\"{$class_attr}\" href=\"{$file_url}\"{$preview} target=\"_blank\" title=\"{$file_name}\"><span class=\"message-file-icon\">📎</span><span class=\"message-file-name\">{$file_name}</span></a>";
+        echo "<a class=\"{$class_attr}\" href=\"{$file_url}\"{$preview} target=\"_blank\" title=\"{$file_name}\">" . file_type_icon($ext) . "<span class=\"message-file-name\">{$file_name}</span></a>";
       }
       echo "    </div>";
     }

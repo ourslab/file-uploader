@@ -6,7 +6,9 @@
 <html>
   <head>
     <title>Slack Archiver</title>
+    <meta charset="utf-8">
     <link rel="stylesheet" href="/slack-archiver/slack-archiver.css">
+    <script type="text/javascript" src="/slack-archiver/slack-archiver.js"></script>
     <script type="text/javascript">
       function change_channel(channel_name) {
         location.href = (location.href.split("?")[0]).split("#")[0]+"?channel="+channel_name;
@@ -17,6 +19,7 @@
       <?php echo $init_set; ?>
       window.onload = function() {
         <?php echo $init_exec; ?>
+        format_messages(document);
 
         // Image preview tooltip setup
         const tooltip = document.createElement('div');

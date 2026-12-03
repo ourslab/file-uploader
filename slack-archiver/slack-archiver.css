@@ -232,6 +232,66 @@ img.message-avatar {
   word-wrap: break-word;
 }
 
+/* Formatted text (slack-archiver.js): the raw text keeps its line breaks until then */
+.message-text.is-formatted {
+  white-space: normal;
+}
+.message-text .para {
+  white-space: pre-wrap;
+}
+.message-text blockquote {
+  margin: 4px 0;
+  padding: 0 0 0 12px;
+  border-left: 4px solid #4a4d51;
+  color: #c4c5c7;
+}
+.message-text ul,
+.message-text ol {
+  margin: 2px 0;
+  padding-left: 24px;
+}
+.message-text li {
+  margin: 1px 0;
+}
+.message-text ul ul {
+  list-style-type: circle;
+}
+.message-text ul ul ul {
+  list-style-type: square;
+}
+.message-text code {
+  padding: 1px 4px;
+  border: 1px solid #35373b;
+  border-radius: 3px;
+  background-color: #222529;
+  color: #e8912d;
+  font-family: Monaco, Menlo, Consolas, "Courier New", monospace;
+  font-size: 0.86em;
+}
+.message-text pre.code-block {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px solid #35373b;
+  border-radius: 4px;
+  background-color: #1e2024;
+  color: #d1d2d3;
+  font-family: Monaco, Menlo, Consolas, "Courier New", monospace;
+  font-size: 0.82em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.message-text strong {
+  font-weight: 700;
+  color: #e2e2e3;
+}
+.message-text .mention {
+  padding: 0 2px;
+  border-radius: 3px;
+  background-color: rgba(29, 155, 209, 0.18);
+  color: #4fb3e0;
+}
+
 /* Attachments: side by side under the text, wrapping to the next line */
 .message-files {
   display: flex;
@@ -256,6 +316,8 @@ img.message-avatar {
 
 .message-file-icon {
   flex: none;
+  width: 18px;
+  height: 18px;
 }
 .message-file-name {
   min-width: 0;
