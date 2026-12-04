@@ -21,16 +21,8 @@
   if (!empty($_GET['tag'])) {
     $file_tag = safe_str($_GET['tag']);
   } else {
-    if ($user_name == "Unknown") {
-      $query = sql_select("SentFiles", "tag");
-      if ($data = sql_data($query)) {
-        $file_tag = $data['tag'];
-      }
-    } else if($user_name == "public") {
-      $file_tag = "public";
-    } else {
-      $file_tag = $user_name;
-    }
+    // A browser without a user name is "public" until a name is set.
+    $file_tag = $user_name;
   }
   // ?code= uploads into an existing upload (used by the LaTeX editor, which embeds
   // this page with &embed). Codes are timestamps (YmdHis) or the older xxx-xxx-xxx form.
@@ -90,13 +82,25 @@
   $js_onload .= "document.body.ondragover = upload_dragover;";
   $js_onload .= "document.body.ondrop = file_uploader_screen;";
   $js_onload .= "document.body.onmouseover = function(){document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"none\";};";
-  if ($user_name != "public" && $public_mode == false) {
-    if ($user_name == "Unknown") {
-      $js_onload .= "change_user_name();";
-    } else if ($user_birth_y == 0 || $user_birth_m == 0 || $user_birth_d == 0) {
-      $js_onload .= "birthday_edit(\"{$user_name}\");";
-    } else if ($user_birth_favorite == "") {
-      //$js_onload .= "birthday_edit(\"{$user_name}\");";
+  // The profile dialog (user name, birthday and favorite) and when it opens by itself:
+  // to set a name, or to fill in a missing birthday.
+  $profile = array(
+    'name' => $user_unset ? "" : unsafe_str($user_name),
+    'unset' => $user_unset,
+    'birthday' => ($user_birth_y > 0 && $user_birth_m > 0 && $user_birth_d > 0) ? sprintf("%04d-%02d-%02d", $user_birth_y, $user_birth_m, $user_birth_d) : "",
+    'favorite' => unsafe_str($user_birth_favorite),
+    'names' => array(),
+  );
+  $query = sql_select("Users", "name", "name!='public'", "name");
+  while ($data = sql_data($query)) {
+    $profile['names'][] = unsafe_str($data['name']);
+  }
+  $js_init .= "profile = " . json_encode($profile, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ";";
+  if ($public_mode == false) {
+    if ($user_unset) {
+      $js_onload .= "open_profile({ auto: true });";
+    } else if ($user_name != "public" && $profile['birthday'] == "") {
+      $js_onload .= "open_profile({ auto: true, focus: \"birthday\" });";
     }
   }
   if (is_removable_file($file_tag)) {

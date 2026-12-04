@@ -15,6 +15,7 @@
       'folder'   => '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5m0-5-2 2m2-2 2 2"/>',
       'image'    => '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
       'images'   => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+      'user'     => '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
       'cake'     => '<path d="M4 20V13a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M2 20h20M4 15c2 1.5 4 1.5 6 0s4-1.5 6 0 4 1.5 4 0"/><path d="M12 11V7m0-4 1 2-1 2-1-2z"/>',
     );
     return "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{$paths[$name]}</svg>";
@@ -148,6 +149,17 @@
           <a class="tb-btn<?php echo $on_birthday ? ' is-active' : ''; ?>" href="<?php echo $birthday_url; ?>">
             <?php echo icon('cake'); ?><span>Birthdays</span>
           </a>
+        </li>
+        <li class="tb-user">
+          <?php if ($user_unset) { ?>
+          <a class="tb-btn tb-primary" onclick="open_profile()" title="Set the user name of this browser">
+            <?php echo icon('user'); ?><span>Set your name</span>
+          </a>
+          <?php } else { ?>
+          <a class="tb-btn" onclick="open_profile()" title="Your name, birthday and favorite (this browser)">
+            <span class="tb-avatar" aria-hidden="true"><?php echo htmlspecialchars(mb_substr(unsafe_str($user_name), 0, 1)); ?></span><span><?php echo $user_name; ?></span>
+          </a>
+          <?php } ?>
         </li>
       </ul>
     </div>

@@ -721,12 +721,7 @@ function bulk_action(action) {
   files_action(action, selected_ids());
 }
 function change_user_name() {
-  let new_name = prompt("New user name");
-  if (new_name) {
-    document.body.appendChild(user_form = create_form());
-    user_form.appendChild(create_form_input("user-name", new_name));
-    return user_form.submit();
-  }
+  open_profile();
 }
 function login() {
   document.body.appendChild(user_form = create_form());
@@ -771,56 +766,187 @@ function print_img(img_url) {
     original_image.src = img_url;
   }
 }
-function birthday_edit(name, date, favorite, remove=false, editdate=true) {
-  let birthday_name, birthday_date, birthday_favorite;
-  if (name) {
-    birthday_name = name;
-  } else {
-    birthday_name = prompt("Username");
+// ---- Profile dialog: user name, birthday and favorite ----
+// profile (set by the server): { name, unset, birthday: "yyyy-mm-dd" or "", favorite, names }
+let profile = { name: "", unset: true, birthday: "", favorite: "", names: [] };
+function decode_html(s) {
+  let t = document.createElement("textarea");
+  t.innerHTML = s || "";
+  return t.value;
+}
+function pad_date(date) {
+  let p = String(date || "").split("-").map(n => parseInt(n, 10));
+  if (p.length != 3 || p.some(n => !(n > 0))) {
+    return "";
   }
-  if (birthday_name) {
-    if (remove) {
-      let proceed = confirm(`本当に【${birthday_name}】さんの誕生日データを削除しますか？`);
-      if (!proceed) {
-        location.href = location.href;
+  return `${String(p[0]).padStart(4, "0")}-${String(p[1]).padStart(2, "0")}-${String(p[2]).padStart(2, "0")}`;
+}
+// opts.mode: "profile" (this browser's name and the birthday of that name) or
+// "birthday" (a birthday record of anyone, from the Birthdays page).
+// opts.auto: opened by the page itself; "Later" then keeps it closed for this session.
+function open_profile(opts={}) {
+  let mode = opts.mode || "profile";
+  let auto_key = `profile_later:${profile.unset ? "name" : "birthday"}`;
+  if (opts.auto) {
+    try {
+      if (sessionStorage.getItem(auto_key)) {
         return;
       }
-      birthday_date = "0000-00-00";
-    } else {
-      if (editdate) {
-        if (date) {
-          birthday_date = prompt(`誕生日を入力 (現在: ${date})`);
-        } else {
-          birthday_date = prompt("誕生日を入力 (形式: yyyy-mm-dd)");
-        }
-      } else {
-        birthday_date = date;
-      }
-    }
-    if (favorite) {
-      birthday_favorite = prompt(`すきなものを入力 (現在: ${favorite})`);
-    } else {
-      birthday_favorite = prompt(`すきなものを入力`);
-    }
-    if (birthday_date) {
-      birthday_date = birthday_date.split("-");
-      if(birthday_date.length == 3){
-        birthday_date[0] = parseInt(birthday_date[0]);
-        birthday_date[1] = parseInt(birthday_date[1]);
-        birthday_date[2] = parseInt(birthday_date[2]);
-        if (!editdate && birthday_date[0] == 0 && birthday_date[1] == 0 && birthday_date[2] == 0) {
-          birthday_edit(name, date, favorite, remove=false, editdate=true);
-        }
-        document.body.appendChild(user_form = create_form());
-        user_form.appendChild(create_form_input("birthday-name", birthday_name));
-        user_form.appendChild(create_form_input("birthday-year", birthday_date[0]));
-        user_form.appendChild(create_form_input("birthday-month", birthday_date[1]));
-        user_form.appendChild(create_form_input("birthday-day", birthday_date[2]));
-        user_form.appendChild(create_form_input("birthday-favorite", birthday_favorite));
-        return user_form.submit();
-      }
-    }
+    } catch (e) {}
   }
+  close_profile();
+  let first = mode == "profile" && profile.unset;
+  let name = mode == "profile" ? profile.name : (opts.name || "");
+  let birthday = mode == "profile" ? profile.birthday : pad_date(opts.date);
+  let favorite = mode == "profile" ? profile.favorite : (opts.favorite || "");
+  let title, lead;
+  if (first) {
+    title = "はじめまして！";
+    lead = "このブラウザで使う名前を教えてください。名前はアップロードしたファイルのタグにもなります。";
+  } else if (mode == "profile") {
+    title = "プロフィール";
+    lead = "名前を変えると、このブラウザだけが新しい名前に切り替わります。ほかのブラウザはそのままです。";
+  } else if (name) {
+    title = `${name} さんの誕生日`;
+    lead = "誕生日と好きなものを編集します。";
+  } else {
+    title = "誕生日を追加";
+    lead = "誕生日の当日には、みんなの画面でお祝いします。";
+  }
+  let dialog = document.createElement("div");
+  dialog.id = "profile-dialog";
+  dialog.innerHTML = `
+    <form class="profile-card" role="dialog" aria-modal="true" aria-labelledby="profile-title" novalidate>
+      <div class="profile-hero">
+        <div class="profile-avatar" aria-hidden="true"></div>
+        <div>
+          <h2 id="profile-title"></h2>
+          <p class="profile-lead"></p>
+        </div>
+      </div>
+      <label class="profile-field">
+        <span class="profile-label">名前 <em>必須</em></span>
+        <input name="name" type="text" maxlength="64" autocomplete="nickname" list="profile-names" placeholder="例: sato" required>
+        <datalist id="profile-names"></datalist>
+        <span class="profile-hint">スペースは _ になります。すでにある名前を選ぶと、その人として使えます。</span>
+      </label>
+      <label class="profile-field">
+        <span class="profile-label">誕生日</span>
+        <input name="birthday" type="date" min="1901-01-01" max="2100-12-31">
+      </label>
+      <label class="profile-field">
+        <span class="profile-label">好きなもの</span>
+        <input name="favorite" type="text" maxlength="100" placeholder="例: コーヒー、猫、ラーメン">
+      </label>
+      <p class="profile-error" role="alert"></p>
+      <div class="profile-actions">
+        <button type="button" class="btn profile-later"></button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>`;
+  let form = dialog.querySelector("form");
+  let f = form.elements;
+  dialog.querySelector("#profile-title").textContent = title;
+  dialog.querySelector(".profile-lead").textContent = lead;
+  dialog.querySelector(".profile-later").textContent = opts.auto ? "あとで" : "キャンセル";
+  let list = dialog.querySelector("datalist");
+  (mode == "profile" ? profile.names : []).forEach(n => {
+    let o = document.createElement("option");
+    o.value = n;
+    list.appendChild(o);
+  });
+  f.name.value = name;
+  f.birthday.value = birthday;
+  f.favorite.value = favorite;
+  if (mode == "birthday" && name) {
+    f.name.readOnly = true;
+    dialog.querySelector(".profile-label em").remove();
+  }
+  if (mode == "birthday") {
+    dialog.querySelector(".profile-hint").remove();
+    f.name.removeAttribute("list");
+  }
+  let avatar = dialog.querySelector(".profile-avatar");
+  let update_avatar = () => {
+    let n = f.name.value.trim();
+    avatar.textContent = n ? Array.from(n)[0].toUpperCase() : "?";
+  };
+  f.name.addEventListener("input", update_avatar);
+  update_avatar();
+
+  let later = () => {
+    if (opts.auto) {
+      try { sessionStorage.setItem(auto_key, "1"); } catch (e) {}
+    }
+    close_profile();
+  };
+  dialog.querySelector(".profile-later").onclick = later;
+  dialog.addEventListener("mousedown", e => {
+    if (e.target == dialog) {
+      later();
+    }
+  });
+  dialog.addEventListener("keydown", e => {
+    if (e.key == "Escape") {
+      later();
+    }
+  });
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    let error = dialog.querySelector(".profile-error");
+    let n = f.name.value.trim();
+    if (!n) {
+      error.textContent = "名前を入力してください。";
+      f.name.focus();
+      return;
+    }
+    let date = f.birthday.value;
+    if (!date && f.favorite.value.trim()) {
+      error.textContent = "好きなものを保存するには、誕生日も入力してください。";
+      f.birthday.focus();
+      return;
+    }
+    let post = create_form();
+    if (mode == "profile") {
+      post.appendChild(create_form_input("user-name", n));
+    }
+    if (date) {
+      let [y, m, d] = date.split("-").map(v => parseInt(v, 10));
+      post.appendChild(create_form_input("birthday-name", n));
+      post.appendChild(create_form_input("birthday-year", y));
+      post.appendChild(create_form_input("birthday-month", m));
+      post.appendChild(create_form_input("birthday-day", d));
+      post.appendChild(create_form_input("birthday-favorite", f.favorite.value.trim()));
+    }
+    document.body.appendChild(post);
+    post.submit();
+  });
+  document.body.appendChild(dialog);
+  requestAnimationFrame(() => requestAnimationFrame(() => dialog.classList.add("is-visible")));
+  let focus = opts.focus == "birthday" ? f.birthday : (f.name.readOnly ? f.birthday : f.name);
+  focus.focus({ preventScroll: true });
+}
+function close_profile() {
+  let dialog = document.getElementById("profile-dialog");
+  if (dialog) {
+    dialog.remove();
+  }
+}
+// From the Birthdays page. The arguments come HTML-escaped from the list.
+function birthday_edit(name, date, favorite, remove=false) {
+  name = decode_html(name);
+  if (remove) {
+    if (confirm(`本当に【${name}】さんの誕生日データを削除しますか？`)) {
+      let post = create_form();
+      post.appendChild(create_form_input("birthday-name", name));
+      ["year", "month", "day"].forEach(k => post.appendChild(create_form_input(`birthday-${k}`, 0)));
+      post.appendChild(create_form_input("birthday-favorite", ""));
+      document.body.appendChild(post);
+      post.submit();
+    }
+    return;
+  }
+  open_profile({ mode: "birthday", name: name, date: date, favorite: decode_html(favorite) });
 }
 // ---- Move files to another tag by drag and drop ----
 const MOVE_TYPE = "application/x-file-uploader-ids";

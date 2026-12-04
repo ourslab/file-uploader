@@ -1062,6 +1062,178 @@ svg {
   }
 }
 
+/* ---------- User button (top bar) ---------- */
+.tb-user {
+  margin-left: auto;
+}
+.tb-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #f3a35f, var(--accent-strong));
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* ---------- Profile dialog (name, birthday, favorite) ---------- */
+#profile-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 970;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(15 23 42 / 0.4);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+#profile-dialog.is-visible {
+  opacity: 1;
+}
+.profile-card {
+  position: relative;
+  width: min(440px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  margin: 0;
+  padding: 0 28px 24px;
+  border-radius: 20px;
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: 0 24px 60px rgb(15 23 42 / 0.28), 0 2px 8px rgb(15 23 42 / 0.08);
+  transform: translateY(14px) scale(0.98);
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+#profile-dialog.is-visible .profile-card {
+  transform: none;
+}
+.profile-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0 -28px 20px;
+  padding: 24px 28px 20px;
+  background:
+    radial-gradient(circle at 100% 0, var(--profile-glow, rgb(255 196 140 / 0.45)), transparent 55%),
+    linear-gradient(135deg, var(--accent-soft), transparent 70%);
+  border-bottom: 1px solid var(--border);
+}
+:root[data-theme="dark"] .profile-hero {
+  --profile-glow: rgb(224 123 47 / 0.16);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .profile-hero {
+    --profile-glow: rgb(224 123 47 / 0.16);
+  }
+}
+.profile-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #f3a35f, var(--accent-strong));
+  color: #fff;
+  font-size: 24px;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgb(224 123 47 / 0.35), inset 0 0 0 3px rgb(255 255 255 / 0.35);
+}
+.profile-hero h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+.profile-lead {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.profile-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+.profile-label em {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-style: normal;
+}
+.profile-field input {
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.profile-field input:hover {
+  border-color: rgb(224 123 47 / 0.45);
+}
+.profile-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface-solid);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.profile-field input[readonly] {
+  color: var(--text-muted);
+  border-style: dashed;
+}
+.profile-field input[type="date"] {
+  color-scheme: light dark;
+}
+.profile-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.profile-error {
+  min-height: 1.2em;
+  margin: -6px 0 8px;
+  color: var(--danger);
+  font-size: 13px;
+}
+.profile-error:empty {
+  min-height: 0;
+  margin: 0;
+}
+.profile-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.profile-actions .btn {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #profile-dialog,
+  .profile-card {
+    transition: opacity 0.15s linear;
+    transform: none;
+  }
+}
+
 /* ---------- Narrow screens ---------- */
 @media (max-width: 970px) {
   #side-bar:not(:hover) {
@@ -1088,6 +1260,9 @@ svg {
   }
   .tb-btn:not(.tb-primary) > span {
     display: none;
+  }
+  .tb-btn > span.tb-avatar {
+    display: inline-grid;
   }
   #body {
     padding: 16px 16px 120px;

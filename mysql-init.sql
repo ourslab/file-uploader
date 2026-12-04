@@ -24,6 +24,7 @@ CREATE TABLE `Birthday` (
   `year` int DEFAULT NULL,
   `month` int DEFAULT NULL,
   `day` int DEFAULT NULL,
+  `favorite` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=45 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
@@ -89,3 +90,15 @@ CREATE TABLE `Users` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=21 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+-- One row per browser (cookie fu_token; only its SHA-256 is stored). Several browsers can
+-- belong to one user. devel/users.php also creates this table when it is missing.
+CREATE TABLE `UserTokens` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `token_hash` char(64) NOT NULL,
+  `user_id` int NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `last_used` datetime DEFAULT CURRENT_TIMESTAMP,
+  `last_ip` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `token_hash` (`token_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

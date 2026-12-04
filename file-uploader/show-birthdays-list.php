@@ -19,7 +19,7 @@
           array_push($warn, "{$birth_name}'s birthday is not found");
         }
       } else if ($birth_y > 1900 && $birth_m >= 1 && $birth_m <= 12 && $birth_d >= 1 && $birth_d <= 31) {
-        global $user_name, $user_birth_y, $user_birth_m, $user_birth_d;
+        global $user_name, $user_birth_y, $user_birth_m, $user_birth_d, $user_birth_favorite;
         if ($birth_name == $user_name) {
           $user_birth_y = $birth_y;
           $user_birth_m = $birth_m;
@@ -28,7 +28,7 @@
         }
         $query = sql_select("Birthday", "*", "user_name='{$birth_name}'");
         if ($query->rowCount() == 0) {
-          sql_insert("Birthday", "id,user_name,year,month,day,favorite", "0,'{$birth_name}',{$birth_y},{$birth_m},{$birth_d},{$birth_favorite}");
+          sql_insert("Birthday", "id,user_name,year,month,day,favorite", "0,'{$birth_name}',{$birth_y},{$birth_m},{$birth_d},'{$birth_favorite}'");
           global $msg;
           array_push($msg, "{$birth_name}'s birthday is added!");
         } else {
@@ -78,8 +78,8 @@
     echo "<li class=\"birthday-list-favorite\">{$favorite}</li>";
     echo "<li class=\"birthday-list-command\">";
     if ($year != "" && $month != "" && $day != "") {
+      // One dialog edits the birthday and the favorite.
       echo "<a class=\"btn\" onclick=\"birthday_edit('{$name}','{$year}-{$month}-{$day}','$favorite')\">Edit</a>";
-      echo "<a class=\"btn\" onclick=\"birthday_edit('{$name}','{$year}-{$month}-{$day}','$favorite',false,false)\">Edit fav.</a>";
     } else {
       echo "<a class=\"btn btn-primary\" onclick=\"birthday_edit('','','')\">Add birthday</a>";
     }
