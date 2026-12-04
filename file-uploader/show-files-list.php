@@ -158,7 +158,7 @@
     if (!empty($_FILES['files'])) {
       // Files added to an existing upload go where its files are.
       $dst_dir = "files/{$file_tag}/{$code}";
-      if ($data = sql_data(sql_select("SentFiles", "name,path", "code='{$code}' AND tag='{$file_tag}'", "id", "1"))) {
+      if ($data = sql_data(sql_select("SentFiles", "id,name,path", "code='{$code}' AND tag='{$file_tag}'", "id", "1"))) {
         $dst_dir = upload_root_of($data);
       }
       if (is_dir($dst_dir) == false) {
