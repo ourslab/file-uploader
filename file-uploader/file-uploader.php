@@ -44,13 +44,22 @@
       array_push($warn, "The upload code is invalid and was ignored.");
     }
   }
-  // The second and later requests of a large (folder) upload continue the same upload.
+  // Files dropped on a file or folder of the list are added to that upload
+  // (upload-into); the second and later requests of a large (folder) upload continue
+  // the same upload (upload-code). Either must be an upload of this tag.
   $upload_code = null;
-  if ($code === null && !empty($_POST['upload-code']) && !empty($_FILES['files'])) {
-    $continued = safe_str($_POST['upload-code']);
-    $owner = sql_data(sql_select("SentFiles", "tag", "code='{$continued}'"));
-    if (preg_match('/^[0-9]{14}$/', $continued) && $owner && $owner['tag'] == $file_tag) {
-      $code = $continued;
+  foreach (array('upload-code', 'upload-into') as $key) {
+    if ($code === null && !empty($_POST[$key]) && !empty($_FILES['files'])) {
+      $given = safe_str($_POST[$key]);
+      if (preg_match('/^[0-9]{14}$|^[0-9A-Za-z]{3}-[0-9A-Za-z]{3}-[0-9A-Za-z]{3}$/', $given)) {
+        $owner = sql_data(sql_select("SentFiles", "tag", "code='{$given}' AND tag='{$file_tag}'"));
+        if ($owner) {
+          $code = $given;
+        }
+      }
+      if ($code === null && $key == 'upload-into') {
+        array_push($warn, "The upload to add the files to was not found; they were uploaded as a new upload.");
+      }
     }
   }
   $show_trash = isset($_GET['trash']);
@@ -81,7 +90,8 @@
   }
   $js_onload .= "document.body.ondragover = upload_dragover;";
   $js_onload .= "document.body.ondrop = file_uploader_screen;";
-  $js_onload .= "document.body.onmouseover = function(){document.getElementById(\"file-uploader-screen\").style[\"display\"] = \"none\";};";
+  $js_onload .= "document.body.onmouseover = hide_upload_screen;";
+  $js_onload .= "document.body.ondragleave = function(e){if (!e.relatedTarget) hide_upload_screen();};";
   // The profile dialog (user name, birthday and favorite) and when it opens by itself:
   // to set a name, or to fill in a missing birthday.
   $profile = array(

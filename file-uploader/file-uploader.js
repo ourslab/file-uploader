@@ -209,18 +209,90 @@ function is_external_drag(e) {
   let types = Array.from(e.dataTransfer ? e.dataTransfer.types : []);
   return !types.includes(MOVE_TYPE);
 }
+// Where dropped files go: onto a file, next to it in the same upload; onto a folder,
+// into it; anywhere else, a new upload. Returns {code, dir, row, label} or null.
+function drop_target_of(el) {
+  if (embed_mode || /[?&]trash(=|&|$)/.test(location.search) || /[?&]code=/.test(location.search)) {
+    return null;
+  }
+  let row = el && el.closest ? el.closest("#body .file-list .file-row") : null;
+  // Only rows of an upload the user may change (they have a checkbox).
+  if (!row || !row.querySelector(".file-check, .folder-check")) {
+    return null;
+  }
+  let folder = row.classList.contains("folder-row");
+  let dir = folder ? row.dataset.folder : (row.dataset.dir || "");
+  let date = row.querySelector(".code-select");
+  return {
+    code: row.dataset.code,
+    dir: dir,
+    row: row,
+    folder: folder,
+    date: date ? date.textContent.trim() : row.dataset.code,
+  };
+}
+function show_drop_target(target) {
+  let screen = document.getElementById("file-uploader-screen");
+  let hint = screen.querySelector(".drop-hint > span");
+  let box = screen.querySelector(".drop-box");
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "drop-box";
+    screen.appendChild(box);
+  }
+  if (!target) {
+    hint.textContent = "Drop here to make a new upload";
+  } else if (target.dir) {
+    hint.textContent = `Add into ${target.dir}/ of the upload ${target.date}`;
+  } else {
+    hint.textContent = `Add to the upload ${target.date}`;
+  }
+  screen.classList.toggle("has-target", !!target);
+  if (!target) {
+    box.hidden = true;
+    return;
+  }
+  // The box covers the folder row and its open contents, or the rows in the same folder.
+  let rows = Array.from(document.querySelectorAll("#body .file-row")).filter(r => r.offsetParent !== null && r.dataset.code === target.row.dataset.code && (target.folder ? r === target.row || in_folder(r, target.row) : (r.dataset.dir || "") === target.dir && !r.classList.contains("folder-row") || r === target.row));
+  if (rows.length == 0) {
+    box.hidden = true;
+    return;
+  }
+  let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+  rows.forEach(r => {
+    let rect = r.getBoundingClientRect();
+    top = Math.min(top, rect.top);
+    bottom = Math.max(bottom, rect.bottom);
+    left = Math.min(left, rect.left);
+    right = Math.max(right, rect.right);
+  });
+  Object.assign(box.style, { top: `${top}px`, left: `${left}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+  box.hidden = false;
+}
+function hide_upload_screen() {
+  let screen = document.getElementById("file-uploader-screen");
+  screen.style["display"] = "none";
+  if (!embed_mode) {
+    show_drop_target(null);
+  }
+}
 function upload_dragover(e) {
   if (!is_external_drag(e)) {
     return;
   }
   e.preventDefault();
   document.getElementById("file-uploader-screen").style["display"] = "block";
+  if (!embed_mode) {
+    show_drop_target(drop_target_of(e.target));
+  }
 }
 async function file_uploader_screen(e) {
   e.preventDefault();
   if (!is_external_drag(e)) {
     return;
   }
+  let target = embed_mode ? null : drop_target_of(e.target);
+  hide_upload_screen();
   let dt = e.dataTransfer;
   // Entries must be taken synchronously, before the first await.
   let entries = Array.from(dt.items || []).filter(i => i.kind == "file").map(i => i.webkitGetAsEntry ? i.webkitGetAsEntry() : null).filter(Boolean);
@@ -235,14 +307,14 @@ async function file_uploader_screen(e) {
     } finally {
       hide_busy();
     }
-    upload_items(items);
+    upload_items(items, target);
   } else if (files.length) {
-    upload_items(files.map(f => ({ file: f, path: f.name })));
+    upload_items(files.map(f => ({ file: f, path: f.name })), target);
   } else if (url) {
     let res = await fetch(url, {mode: 'cors'});
     if (res.ok) {
       let file = new File([await res.arrayBuffer()], res.url.split('/').pop());
-      upload_items([{ file: file, path: file.name }]);
+      upload_items([{ file: file, path: file.name }], target);
     } else {
       show_error_popup(`Failed to fetch '${res.url}'`, `HTTP ${res.status} ${res.statusText}`);
     }
@@ -450,13 +522,25 @@ function upload_batches(items) {
 }
 // items: [{file, path}], path being "name.ext" or "folder/sub/name.ext". All requests
 // go into one upload (code): the first creates it, the rest continue it.
-async function upload_items(items) {
+// target (from drop_target_of): add the files to that upload, under target.dir.
+async function upload_items(items, target=null) {
   reload_clear();
   document.getElementById("file-uploader-screen").style["display"] = "none";
   items = items.filter(it => !is_junk_path(it.path));
   if (items.length == 0) {
     ajax_reload();
     return;
+  }
+  if (target) {
+    items = items.map(it => ({ file: it.file, path: target.dir ? `${target.dir}/${it.path}` : it.path }));
+    // Files of that upload with the same name are replaced; ask first.
+    let norm = p => p.replace(/ /g, "_");
+    let existing = new Set(Array.from(document.querySelectorAll("#body .file-row[data-name]")).filter(r => r.dataset.code === target.code).map(r => r.dataset.name));
+    let replaced = items.filter(it => existing.has(norm(it.path))).map(it => norm(it.path));
+    if (replaced.length && !confirm(`These files of the upload ${target.date} will be replaced:\n\n${replaced.slice(0, 10).join("\n")}${replaced.length > 10 ? `\n... (${replaced.length} files)` : ""}\n\nContinue?`)) {
+      ajax_reload();
+      return;
+    }
   }
   if (!is_removable_tag) {
     if (!confirm("You cannot remove the file you sent. Would you still like to continue?")) {
@@ -481,6 +565,8 @@ async function upload_items(items) {
       }
       if (code) {
         form.append('upload-code', code);
+      } else if (target) {
+        form.append('upload-into', target.code);
       }
       form.append('upload-final', i == batches.length - 1 ? "1" : "0");
       form.append('upload-total', String(items.length));

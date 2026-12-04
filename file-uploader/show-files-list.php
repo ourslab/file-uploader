@@ -156,7 +156,11 @@
       }
     }
     if (!empty($_FILES['files'])) {
+      // Files added to an existing upload go where its files are.
       $dst_dir = "files/{$file_tag}/{$code}";
+      if ($data = sql_data(sql_select("SentFiles", "name,path", "code='{$code}' AND tag='{$file_tag}'", "id", "1"))) {
+        $dst_dir = upload_root_of($data);
+      }
       if (is_dir($dst_dir) == false) {
         mkdir($dst_dir, 0755, true);
       }
@@ -586,7 +590,7 @@
         }
       } else {
         $draggable = $can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move\"" : "";
-        echo "<li class=\"{$classes}\" style=\"--depth:{$depth}\" data-code=\"{$data['code']}\" data-dir=\"{$dir_attr}\" data-id=\"{$data['id']}\"{$draggable}>";
+        echo "<li class=\"{$classes}\" style=\"--depth:{$depth}\" data-code=\"{$data['code']}\" data-dir=\"{$dir_attr}\" data-id=\"{$data['id']}\" data-name=\"{$data['name']}\"{$draggable}>";
         if ($can_edit) {
           echo "<input type=\"checkbox\" class=\"file-check\" value=\"{$data['id']}\" onclick=\"file_check_click(event, this)\" aria-label=\"Select {$data['name']}\">";
         }

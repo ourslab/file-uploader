@@ -1321,6 +1321,46 @@ body.embed {
 body.embed form {
   margin: 0;
 }
+/* Dropping onto the list: the overlay lets the rows under it be the drop targets, and
+   a box marks where the files will go (see drop_target_of). */
+body:not(.embed) #file-uploader-screen {
+  pointer-events: none;
+  background: rgb(15 23 42 / 0.28);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body:not(.embed) #file-uploader-screen > label {
+  align-items: flex-end;
+  padding-bottom: 28px;
+  transition: border-color 0.15s;
+}
+body:not(.embed) #file-uploader-screen .drop-hint {
+  flex-direction: row;
+  gap: 10px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 0.82);
+  font-size: 16px;
+  box-shadow: var(--shadow);
+}
+body:not(.embed) #file-uploader-screen .drop-hint svg {
+  width: 24px;
+  height: 24px;
+}
+body:not(.embed) #file-uploader-screen.has-target > label {
+  border-color: rgb(255 255 255 / 0.25);
+}
+body:not(.embed) #file-uploader-screen.has-target .drop-hint {
+  background: var(--accent-strong);
+}
+.drop-box {
+  position: fixed;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  background: rgb(224 123 47 / 0.16);
+  box-shadow: 0 0 0 4px rgb(224 123 47 / 0.25), 0 8px 24px rgb(15 23 42 / 0.25);
+  transition: top 0.12s ease, left 0.12s ease, width 0.12s ease, height 0.12s ease;
+}
 body.embed #file-uploader-screen {
   padding: 0;
 }
