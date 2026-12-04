@@ -1205,6 +1205,19 @@ svg {
   color: var(--text-muted);
   font-size: 12px;
 }
+.profile-switch {
+  margin: -4px 0 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.profile-field input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .profile-error {
   min-height: 1.2em;
   margin: -6px 0 8px;

@@ -98,6 +98,12 @@
     } else {
       if (sql_select("Users", "id", "name='{$new_name}'")->rowCount() == 0) {
         sql_insert("Users", "id,name", "0,'{$new_name}'");
+      } else if ($new_name != $user_name) {
+        // Switching to an existing user: their birthday and favorite stay as they are,
+        // whatever the form sent along.
+        foreach (array('name', 'year', 'month', 'day', 'favorite') as $k) {
+          unset($_POST["birthday-{$k}"]);
+        }
       }
       if ($data = sql_data(sql_select("Users", "id", "name='{$new_name}'"))) {
         $changed = $new_name != $user_name || $user_unset;

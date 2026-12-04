@@ -871,8 +871,38 @@ function open_profile(opts={}) {
     let n = f.name.value.trim();
     avatar.textContent = n ? Array.from(n)[0].toUpperCase() : "?";
   };
-  f.name.addEventListener("input", update_avatar);
+  // Switching to another existing name logs in as that user: their birthday and
+  // favorite are theirs, so the fields are locked and nothing is sent for them.
+  let norm = n => n.trim().replace(/ /g, "_");
+  let existing = new Set(profile.names.map(norm));
+  let switching = () => mode == "profile" && norm(f.name.value) != norm(profile.name) && existing.has(norm(f.name.value));
+  let switch_note = document.createElement("p");
+  switch_note.className = "profile-switch";
+  switch_note.hidden = true;
+  f.birthday.closest(".profile-field").before(switch_note);
+  let update_switch = () => {
+    let on = switching();
+    f.birthday.disabled = f.favorite.disabled = on;
+    f.birthday.value = on ? "" : (f.birthday.dataset.keep ?? f.birthday.value);
+    f.favorite.value = on ? "" : (f.favorite.dataset.keep ?? f.favorite.value);
+    if (!on) {
+      delete f.birthday.dataset.keep;
+      delete f.favorite.dataset.keep;
+    }
+    switch_note.hidden = !on;
+    switch_note.textContent = on ? `既存のユーザ「${norm(f.name.value)}」に切り替えます。誕生日と好きなものは ${norm(f.name.value)} さんの登録内容がそのまま使われます。` : "";
+  };
+  // Keep what was typed, to bring it back when the name is changed back.
+  f.name.addEventListener("input", () => {
+    if (switching() && !f.birthday.disabled) {
+      f.birthday.dataset.keep = f.birthday.value;
+      f.favorite.dataset.keep = f.favorite.value;
+    }
+    update_avatar();
+    update_switch();
+  });
   update_avatar();
+  update_switch();
 
   let later = () => {
     if (opts.auto) {
@@ -910,7 +940,7 @@ function open_profile(opts={}) {
     if (mode == "profile") {
       post.appendChild(create_form_input("user-name", n));
     }
-    if (date) {
+    if (date && !switching()) {
       let [y, m, d] = date.split("-").map(v => parseInt(v, 10));
       post.appendChild(create_form_input("birthday-name", n));
       post.appendChild(create_form_input("birthday-year", y));
