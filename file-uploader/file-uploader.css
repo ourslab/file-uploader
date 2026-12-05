@@ -410,6 +410,102 @@ svg {
   font-size: 13px;
   font-weight: 600;
 }
+/* Filter by name (header of the list) */
+.file-filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 300px;
+  min-width: 180px;
+  height: 34px;
+  margin-left: auto;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: text;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s, flex-basis 0.2s ease;
+}
+.file-filter:hover {
+  border-color: rgb(224 123 47 / 0.45);
+}
+.file-filter:focus-within {
+  flex-basis: 360px;
+  border-color: var(--accent);
+  background: var(--surface-solid);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.file-filter svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.file-filter input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.file-filter input::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+.file-filter-count {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.file-filter-count:empty {
+  display: none;
+}
+.file-filter kbd,
+.empty kbd {
+  flex: none;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface-solid);
+  color: var(--text-muted);
+  font: 600 11px/18px var(--mono);
+  text-align: center;
+}
+.file-filter:focus-within kbd,
+.panel.is-filtering .file-filter kbd {
+  display: none;
+}
+.file-filter + .bulk-actions {
+  margin-left: 0;
+}
+.file-name mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: rgb(255 196 0 / 0.4);
+  color: inherit;
+}
+.filter-empty {
+  margin: 0;
+  padding: 32px 20px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
 .panel-note {
   margin: 0;
   padding: 10px 20px;
@@ -955,6 +1051,105 @@ svg {
   to { transform: rotate(360deg); }
 }
 
+/* ---------- Upload progress ---------- */
+#upload-progress {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 950;
+  width: min(420px, calc(100vw - 32px));
+  padding: 14px 16px 12px;
+  border-radius: 14px;
+  background: #1e2430;
+  color: #fff;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  transform: translate(-50%, 12px);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.3s ease;
+}
+#upload-progress.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+.up-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-weight: 700;
+}
+.up-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.up-cancel {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.up-cancel:hover:not(:disabled) {
+  border-color: #ff8a8f;
+  background: rgb(209 52 59 / 0.35);
+}
+.up-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.up-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.14);
+}
+.up-bar > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f3a35f, var(--accent));
+  transition: width 0.2s linear;
+}
+/* The bytes are sent; the server is still storing them. */
+#upload-progress.is-saving .up-bar > span {
+  background: repeating-linear-gradient(-45deg, #f3a35f 0 10px, var(--accent) 10px 20px);
+  background-size: 28px 28px;
+  animation: up-saving 0.8s linear infinite;
+}
+@keyframes up-saving {
+  to { background-position: 28px 0; }
+}
+.up-detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  color: rgb(255 255 255 / 0.72);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  #upload-progress,
+  .up-bar > span {
+    transition: none;
+  }
+  #upload-progress.is-saving .up-bar > span {
+    animation: none;
+  }
+}
+
 /* ---------- Error popup ---------- */
 #error-popup {
   position: fixed;
@@ -1270,6 +1465,11 @@ svg {
   .bulk-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+  .file-filter,
+  .file-filter:focus-within {
+    order: 5;
+    flex-basis: 100%;
   }
   .tb-btn:not(.tb-primary) > span {
     display: none;

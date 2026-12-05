@@ -525,6 +525,15 @@
     echo "<a class=\"tab" . ($show_trash ? "" : " is-active") . "\" href=\"{$files_url}\">Files <span>{$active_count}</span></a>";
     echo "<a class=\"tab" . ($show_trash ? " is-active" : "") . "\" href=\"{$trash_url}\">Trash <span>{$trash_count}</span></a>";
     echo "</nav>";
+    if ($files_count > 0) {
+      // Filter by name (file-uploader.js: set_file_filter). "/" focuses it.
+      echo "<label class=\"file-filter\">";
+      echo "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-4-4\"/></svg>";
+      echo "<input type=\"search\" id=\"file-filter\" placeholder=\"Filter by name\" autocomplete=\"off\" spellcheck=\"false\" aria-label=\"Filter files by name\" oninput=\"set_file_filter(this.value)\" onkeydown=\"file_filter_key(event)\">";
+      echo "<span class=\"file-filter-count\" aria-live=\"polite\"></span>";
+      echo "<kbd title=\"Press / to search\">/</kbd>";
+      echo "</label>";
+    }
     if ($can_edit) {
       echo "<div class=\"bulk-actions\">";
       echo "<span class=\"bulk-count\"></span>";
@@ -545,7 +554,7 @@
       if ($show_trash) {
         echo "<p class=\"empty\">The trash is empty.</p>";
       } else {
-        echo "<p class=\"empty\">No files yet. Drop files anywhere on this page, or use <b>Upload</b>.</p>";
+        echo "<p class=\"empty\">No files yet. Drop files anywhere on this page, paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or use <b>Upload</b>.</p>";
       }
     }
     // Keep the files of one upload (code) together, newest upload first, so a bracket

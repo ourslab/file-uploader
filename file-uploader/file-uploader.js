@@ -419,7 +419,9 @@ function ajax_post_action(params, busy_text=null) {
 function ajax_reload() {
   reload_clear();
   // Do not rebuild the list while the user is choosing from a menu or waiting for a job.
-  if (busy_count > 0 || selected_ids().length > 0 || document.querySelector("#body details[open]") || document.getElementById("error-popup").classList.contains("is-visible")) {
+  // ...nor while typing in the filter (the rebuilt list would take the focus away).
+  let typing_filter = document.activeElement && document.activeElement.id == "file-filter";
+  if (typing_filter || busy_count > 0 || selected_ids().length > 0 || document.querySelector("#body details[open]") || document.getElementById("error-popup").classList.contains("is-visible")) {
     setup_next_reload();
     return;
   }
@@ -548,20 +550,37 @@ async function upload_items(items, target=null) {
       return;
     }
   }
+  // One upload at a time; a paste or drop during an upload waits for it.
+  upload_chain = upload_chain.then(() => send_upload(items, target));
+  return upload_chain;
+}
+let upload_chain = Promise.resolve();
+let upload_state = null;
+async function send_upload(items, target) {
   let batches = upload_batches(items);
   let url = location.href + (location.href.includes('?') ? '&' : '?') + 'ajax=1';
   let code = null;
   let sent = 0;
-  show_busy("Uploading...");
+  let total_bytes = items.reduce((n, it) => n + it.file.size, 0);
+  let done_bytes = 0;
+  let state = upload_state = { xhr: null, cancelled: false, started: performance.now() };
+  // show_busy and the progress card both keep the list from reloading meanwhile
+  // (busy_count, see ajax_reload).
+  let reload_after = false;
+  if (embed_mode) {
+    show_busy("Uploading...");
+  } else {
+    busy_count++;
+    show_upload_progress(state, items.length, total_bytes);
+  }
   try {
     for (let i = 0; i < batches.length; i++) {
-      if (batches.length > 1) {
-        document.getElementById("busy-text").textContent = `Uploading ${sent} / ${items.length} files...`;
-      }
       let form = new FormData();
+      let batch_bytes = 0;
       for (let it of batches[i]) {
         form.append('files[]', it.file, it.file.name);
         form.append('paths[]', it.path);
+        batch_bytes += it.file.size;
       }
       if (code) {
         form.append('upload-code', code);
@@ -570,9 +589,15 @@ async function upload_items(items, target=null) {
       }
       form.append('upload-final', i == batches.length - 1 ? "1" : "0");
       form.append('upload-total', String(items.length));
-      let data = update_body_html(await fetch_html(url, { method: 'POST', body: form }));
+      let html = await xhr_post(url, form, state, (loaded, total) => {
+        // loaded counts the whole request; scale it to the files of this batch.
+        update_upload_progress(state, sent, items.length, done_bytes + (total > 0 ? batch_bytes * loaded / total : 0), total_bytes, loaded >= total);
+      });
+      let data = update_body_html(html);
       code = code || (data && data.upload_code);
       sent += batches[i].length;
+      done_bytes += batch_bytes;
+      update_upload_progress(state, sent, items.length, done_bytes, total_bytes, false);
       if (!code) {
         // Nothing was stored (the reason is in the messages); do not go on.
         break;
@@ -583,10 +608,189 @@ async function upload_items(items, target=null) {
       location.reload();
     }
   } catch (err) {
-    show_fetch_error(sent ? `Upload stopped after ${sent} of ${items.length} files` : "Upload failed", err);
-    ajax_reload();
+    if (err && err.cancelled) {
+      if (sent > 0) {
+        add_warning(`Upload cancelled. ${sent} of ${items.length} files had already been uploaded and were kept.`);
+      } else {
+        add_message("Upload cancelled.");
+      }
+    } else {
+      show_fetch_error(sent ? `Upload stopped after ${sent} of ${items.length} files` : "Upload failed", err);
+    }
+    reload_after = true;
   } finally {
-    hide_busy();
+    upload_state = null;
+    if (embed_mode) {
+      hide_busy();
+    } else {
+      busy_count = Math.max(0, busy_count - 1);
+      hide_upload_progress();
+    }
+    if (reload_after) {
+      ajax_reload();
+    }
+  }
+}
+// POST with upload progress (fetch has none). Rejects like fetch_html, or with
+// {cancelled: true} when state.cancelled is set.
+function xhr_post(url, form, state, on_progress) {
+  return new Promise((resolve, reject) => {
+    let xhr = new XMLHttpRequest();
+    state.xhr = xhr;
+    xhr.open("POST", url);
+    xhr.upload.onprogress = e => on_progress(e.loaded, e.lengthComputable ? e.total : 0);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(xhr.responseText);
+      } else {
+        let doc = new DOMParser().parseFromString(xhr.responseText, "text/html");
+        let detail = (doc.body ? doc.body.textContent : xhr.responseText).trim();
+        reject({ popup: true, title: `Server error ${xhr.status} ${xhr.statusText}`, detail: detail });
+      }
+    };
+    xhr.onerror = () => reject(state.cancelled ? { cancelled: true } : new Error("The connection to the server failed."));
+    xhr.onabort = () => reject({ cancelled: true });
+    if (state.cancelled) {
+      reject({ cancelled: true });
+      return;
+    }
+    xhr.send(form);
+  });
+}
+function cancel_upload() {
+  if (upload_state) {
+    upload_state.cancelled = true;
+    if (upload_state.xhr) {
+      upload_state.xhr.abort();
+    }
+  }
+}
+function format_bytes(n) {
+  if (n < 1024) {
+    return `${Math.round(n)} B`;
+  }
+  let units = ["KB", "MB", "GB", "TB"];
+  let i = -1;
+  do {
+    n /= 1024;
+    i++;
+  } while (n >= 1024 && i < units.length - 1);
+  return `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
+}
+function format_duration(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) {
+    return `${sec} s`;
+  }
+  let m = Math.floor(sec / 60);
+  if (m < 60) {
+    return `${m} min ${sec % 60} s`;
+  }
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+function show_upload_progress(state, count, total_bytes) {
+  let box = document.getElementById("upload-progress");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "upload-progress";
+    box.setAttribute("role", "status");
+    box.innerHTML = `
+      <div class="up-head">
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="up-title"></span>
+        <button type="button" class="up-cancel" onclick="cancel_upload()">Cancel</button>
+      </div>
+      <div class="up-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+      <div class="up-detail"><span class="up-bytes"></span><span class="up-rate"></span></div>`;
+    document.body.appendChild(box);
+  }
+  box.querySelector(".up-cancel").disabled = false;
+  box.querySelector(".up-cancel").textContent = "Cancel";
+  box.classList.remove("is-saving");
+  update_upload_progress(state, 0, count, 0, total_bytes, false);
+  requestAnimationFrame(() => box.classList.add("is-visible"));
+}
+function update_upload_progress(state, sent, count, bytes, total_bytes, saving) {
+  let box = document.getElementById("upload-progress");
+  if (!box || state.cancelled) {
+    if (box && state.cancelled) {
+      box.querySelector(".up-cancel").disabled = true;
+      box.querySelector(".up-cancel").textContent = "Cancelling...";
+    }
+    return;
+  }
+  let ratio = total_bytes > 0 ? Math.min(1, bytes / total_bytes) : 1;
+  let pct = Math.floor(ratio * 100);
+  box.querySelector(".up-title").textContent = count == 1 ? `Uploading 1 file` : `Uploading ${count} files` + (sent > 0 ? ` (${sent} done)` : "");
+  box.querySelector(".up-bar > span").style.width = `${ratio * 100}%`;
+  box.querySelector(".up-bar").setAttribute("aria-valuenow", pct);
+  box.querySelector(".up-bytes").textContent = `${pct}% · ${format_bytes(bytes)} / ${format_bytes(total_bytes)}`;
+  let elapsed = (performance.now() - state.started) / 1000;
+  let rate = elapsed > 0.5 ? bytes / elapsed : 0;
+  let rate_text = "";
+  if (saving) {
+    rate_text = "Saving on the server...";
+  } else if (rate > 0) {
+    rate_text = `${format_bytes(rate)}/s · ${format_duration((total_bytes - bytes) / rate)} left`;
+  }
+  box.classList.toggle("is-saving", saving);
+  box.querySelector(".up-rate").textContent = rate_text;
+}
+function hide_upload_progress() {
+  let box = document.getElementById("upload-progress");
+  if (box) {
+    box.classList.remove("is-visible");
+  }
+}
+// Leaving the page would stop an upload.
+window.addEventListener("beforeunload", e => {
+  if (upload_state) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+// ---- Paste to upload ----
+// Pasted files (e.g. a screenshot) are uploaded as a new upload. Screenshots come as
+// "image.png"; they get a dated name. Pasted text outside text fields can be
+// uploaded as a .txt file.
+function paste_stamp() {
+  let d = new Date();
+  let p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+function paste_upload(e) {
+  if (embed_mode || document.getElementById("profile-dialog")) {
+    return;
+  }
+  let dt = e.clipboardData;
+  if (!dt) {
+    return;
+  }
+  let files = Array.from(dt.files || []);
+  let typing = e.target.closest && e.target.closest("input, textarea, [contenteditable]");
+  let stamp = paste_stamp();
+  if (files.length) {
+    e.preventDefault();
+    let exts = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg", "application/pdf": "pdf", "text/plain": "txt" };
+    let items = files.map((f, i) => {
+      let name = f.name;
+      if (!name || /^image\.\w+$/i.test(name)) {
+        let ext = exts[f.type] || (name.includes(".") ? name.split(".").pop() : "bin");
+        name = `pasted-${stamp}${files.length > 1 ? `-${i + 1}` : ""}.${ext}`;
+      }
+      return { file: name == f.name ? f : new File([f], name, { type: f.type }), path: name };
+    });
+    upload_items(items);
+  } else if (!typing) {
+    let text = dt.getData("text/plain");
+    if (text && text.trim()) {
+      e.preventDefault();
+      let lines = text.split("\n").length;
+      if (confirm(`Upload the pasted text (${lines} line${lines == 1 ? "" : "s"}, ${text.length} characters) as a text file?`)) {
+        let name = `pasted-${stamp}.txt`;
+        upload_items([{ file: new File([text], name, { type: "text/plain" }), path: name }]);
+      }
+    }
   }
 }
 // ---- Selection and bulk actions ----
@@ -626,8 +830,11 @@ function update_selection() {
     }
     let all = panel.querySelector(".select-all");
     if (all) {
-      all.checked = n > 0 && n == checks.length;
-      all.indeterminate = n > 0 && n < checks.length;
+      // While filtering, "all" means all the files shown.
+      let scope = file_filter_terms().length > 0 ? checks.filter(c => !c.closest(".file-row").hidden) : checks;
+      let k = scope.filter(c => c.checked).length;
+      all.checked = k > 0 && k == scope.length;
+      all.indeterminate = n > 0 && !all.checked;
     }
   }
 }
@@ -698,7 +905,135 @@ function apply_collapsed_codes() {
     row.classList.toggle("code-collapsed", collapsed);
     row.hidden = (collapsed && !row.classList.contains("code-first")) || in_closed;
   });
+  apply_file_filter(rows);
   update_rails(rows);
+}
+// ---- Filter by name ----
+// Space-separated words, all of which must appear in the file's path (folders
+// included, so "thesis" finds everything in thesis/). Case is ignored. While
+// filtering, matching files are shown even in closed folders and collapsed uploads.
+let file_filter = "";
+function file_filter_terms() {
+  return file_filter.toLowerCase().split(/\s+/).filter(Boolean);
+}
+function set_file_filter(value) {
+  file_filter = value;
+  apply_collapsed_codes();
+  update_selection();
+}
+function file_filter_key(e) {
+  if (e.key == "Escape") {
+    e.stopPropagation();
+    if (e.target.value) {
+      e.target.value = "";
+      set_file_filter("");
+    } else {
+      e.target.blur();
+    }
+  } else if (e.key == "Enter") {
+    // Open the only match.
+    let shown = Array.from(document.querySelectorAll("#body .file-row[data-name]")).filter(r => !r.hidden);
+    if (shown.length == 1) {
+      let link = shown[0].querySelector("a.file-name");
+      if (link) {
+        link.click();
+      }
+    }
+  }
+}
+function mark_terms(el, terms) {
+  if (el.dataset.plain === undefined) {
+    el.dataset.plain = el.textContent;
+  }
+  let text = el.dataset.plain;
+  if (terms.length == 0) {
+    el.textContent = text;
+    return;
+  }
+  let lower = text.toLowerCase();
+  let marked = new Array(text.length).fill(false);
+  terms.forEach(t => {
+    for (let i = lower.indexOf(t); i >= 0; i = lower.indexOf(t, i + 1)) {
+      marked.fill(true, i, i + t.length);
+    }
+  });
+  let html = "";
+  for (let i = 0; i < text.length;) {
+    let j = i;
+    while (j < text.length && marked[j] == marked[i]) {
+      j++;
+    }
+    let part = escape_text(text.slice(i, j));
+    html += marked[i] ? `<mark>${part}</mark>` : part;
+    i = j;
+  }
+  el.innerHTML = html;
+}
+function escape_text(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function apply_file_filter(rows) {
+  let panel = document.querySelector("#body .panel");
+  let input = document.getElementById("file-filter");
+  if (!panel || !input) {
+    return;
+  }
+  // The list is rebuilt by reloads; keep what was typed.
+  if (input.value != file_filter && document.activeElement !== input) {
+    input.value = file_filter;
+  }
+  let terms = file_filter_terms();
+  let active = terms.length > 0;
+  panel.classList.toggle("is-filtering", active);
+  let files = rows.filter(r => r.dataset.name !== undefined);
+  let matches = new Set();
+  if (active) {
+    files.forEach(r => {
+      let name = r.dataset.name.toLowerCase();
+      if (terms.every(t => name.includes(t))) {
+        matches.add(r);
+      }
+    });
+    // Folders on the way to a match are shown (as open).
+    let dirs = new Set();
+    matches.forEach(r => {
+      let parts = (r.dataset.dir || "").split("/").filter(Boolean);
+      for (let i = 1; i <= parts.length; i++) {
+        dirs.add(r.dataset.code + "|" + parts.slice(0, i).join("/"));
+      }
+    });
+    rows.forEach(r => {
+      if (r.dataset.folder !== undefined) {
+        let show = dirs.has(r.dataset.code + "|" + r.dataset.folder);
+        r.hidden = !show;
+        r.classList.toggle("is-open", show);
+      } else {
+        r.hidden = !matches.has(r);
+      }
+      r.classList.remove("code-collapsed");
+    });
+  }
+  rows.forEach(r => {
+    let label = r.querySelector(".file-name");
+    if (label && (active || label.dataset.plain !== undefined)) {
+      mark_terms(label, terms);
+    }
+  });
+  let count = panel.querySelector(".file-filter-count");
+  if (count) {
+    count.textContent = active ? `${matches.size} / ${files.length}` : "";
+  }
+  let none = panel.querySelector(".filter-empty");
+  if (active && matches.size == 0) {
+    if (!none) {
+      none = document.createElement("p");
+      none.className = "filter-empty";
+      panel.appendChild(none);
+    }
+    none.textContent = `No files match "${file_filter.trim()}".`;
+  } else if (none) {
+    none.remove();
+  }
 }
 // The bracket of an upload runs from its first to its last visible row.
 function update_rails(rows) {
@@ -741,7 +1076,7 @@ function folder_check_click(e, box) {
   let whole = row.classList.contains("code-collapsed");
   file_checks().forEach(c => {
     let r = c.closest(".file-row");
-    if (whole ? r.dataset.code === row.dataset.code : in_folder(r, row)) {
+    if ((whole ? r.dataset.code === row.dataset.code : in_folder(r, row)) && (file_filter_terms().length == 0 || !r.hidden)) {
       c.checked = box.checked;
     }
   });
@@ -767,7 +1102,13 @@ function select_code(el) {
   update_selection();
 }
 function select_all(box) {
-  file_checks().forEach(c => c.checked = box.checked);
+  // While filtering, only the files shown.
+  let filtering = file_filter_terms().length > 0;
+  file_checks().forEach(c => {
+    if (!filtering || !c.closest(".file-row").hidden) {
+      c.checked = box.checked;
+    }
+  });
   update_selection();
 }
 // Shift+click selects the range from the previously clicked checkbox.
@@ -1304,7 +1645,17 @@ window.addEventListener("load", function() {
       list.style.right = `${rect.left - 8}px`;
     }
   }, true);
+  document.addEventListener("paste", paste_upload);
   document.addEventListener("keydown", function(e) {
+    // "/" jumps to the filter, unless typing somewhere.
+    let typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
+    let filter = document.getElementById("file-filter");
+    if (filter && !typing && e.key == "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      filter.focus();
+      filter.select();
+      return;
+    }
     if (e.key == "Escape") {
       close_error_popup();
       document.querySelectorAll("#body details.menu[open]").forEach(menu => menu.open = false);
