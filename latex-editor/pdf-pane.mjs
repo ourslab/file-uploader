@@ -58,14 +58,47 @@ function update_page_label() {
   }
   page_label.textContent = `${n} / ${pages.length}`;
 }
+// Where a point of the pane (client coordinates) is in the document: the page under
+// it and the fraction of that page, with the point's place in the pane, so that the
+// same spot can be put back under it after the pages are laid out again.
+function locate(cx, cy) {
+  if (!pages.length) {
+    return null;
+  }
+  const r = view.getBoundingClientRect();
+  let best = 0;
+  let best_dist = Infinity;
+  pages.forEach((it, i) => {
+    const w = it.wrap.getBoundingClientRect();
+    const dist = cy < w.top ? w.top - cy : cy > w.bottom ? cy - w.bottom : 0;
+    if (dist < best_dist) {
+      best = i;
+      best_dist = dist;
+    }
+  });
+  const w = pages[best].wrap.getBoundingClientRect();
+  return {
+    index: best,
+    fx: w.width ? (cx - w.left) / w.width : 0.5,
+    fy: w.height ? (cy - w.top) / w.height : 0,
+    px: cx - r.left,
+    py: cy - r.top,
+  };
+}
+function center_anchor() {
+  const r = view.getBoundingClientRect();
+  return locate(r.left + r.width / 2, r.top + r.height / 2);
+}
 // Lay out all pages, render the ones that will be on screen, then swap them in at
-// the same relative scroll position, so a recompile does not flash or jump.
-async function layout(new_doc) {
+// the same relative scroll position (or with the anchor's spot under the same point
+// of the pane, when zooming), so a recompile does not flash or jump.
+async function layout(new_doc, anchor = null) {
   const my_token = ++token;
   const ratio = view.scrollHeight > view.clientHeight ? view.scrollTop / view.scrollHeight : 0;
   const width = Math.max(200, view.clientWidth - 32);
   const column = document.createElement("div");
   column.className = "pdf-pages";
+  column.dataset.zoom = zoom;
   const items = [];
   let total = 16;
   for (let i = 1; i <= new_doc.numPages; i++) {
@@ -84,7 +117,12 @@ async function layout(new_doc) {
   if (my_token !== token) {
     return;
   }
-  const target = ratio * total;
+  if (anchor && anchor.index >= items.length) {
+    anchor = null;
+  }
+  const target = anchor
+    ? Math.max(0, items[anchor.index].top + anchor.fy * items[anchor.index].viewport.height - anchor.py)
+    : ratio * total;
   const visible = items.filter(it => it.top + it.viewport.height >= target - 50 && it.top <= target + view.clientHeight + 50);
   await Promise.all(visible.map(render_page));
   if (my_token !== token) {
@@ -95,6 +133,12 @@ async function layout(new_doc) {
   }
   view.replaceChildren(column);
   view.scrollTop = target;
+  if (anchor) {
+    const r = view.getBoundingClientRect();
+    const w = items[anchor.index].wrap.getBoundingClientRect();
+    view.scrollLeft += w.left + anchor.fx * w.width - (r.left + anchor.px);
+    view.scrollTop += w.top + anchor.fy * w.height - (r.top + anchor.py);
+  }
   pages = items;
   observer = new IntersectionObserver(entries => {
     for (const entry of entries) {
@@ -135,16 +179,71 @@ async function load(url) {
     console.error(e);
   }
 }
-function set_zoom(z) {
-  zoom = Math.min(4, Math.max(0.3, z));
+const ZOOM_MIN = 0.3;
+const ZOOM_MAX = 4;
+function clamp_zoom(z) {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+}
+function set_zoom(z, anchor = center_anchor()) {
+  zoom = clamp_zoom(z);
   try {
     localStorage.setItem("latex-editor:zoom", zoom);
   } catch (e) {}
   show_zoom();
   if (doc) {
-    layout(doc);
+    layout(doc, anchor);
   }
 }
+
+// Ctrl + wheel (and a touchpad pinch, which browsers send as one) over the PDF zooms
+// the PDF instead of the page. While it goes on, the pages are scaled with a CSS
+// transform around the pointer; they are drawn again at the new zoom once it stops.
+let gesture = null;
+function preview_zoom() {
+  const column = view.querySelector(".pdf-pages");
+  if (!column || !gesture) {
+    return;
+  }
+  const base = parseFloat(column.dataset.zoom) || zoom;
+  column.style.transformOrigin = gesture.origin;
+  column.style.transform = `scale(${gesture.zoom / base})`;
+  zoom_label.textContent = Math.round(gesture.zoom * 100) + "%";
+}
+view.addEventListener("wheel", e => {
+  if (!e.ctrlKey) {
+    return;
+  }
+  e.preventDefault();
+  if (!doc || !pages.length) {
+    return;
+  }
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? view.clientHeight : 1;
+  const dy = Math.max(-200, Math.min(200, e.deltaY * unit));
+  if (!gesture) {
+    const column = view.querySelector(".pdf-pages");
+    const c = column.getBoundingClientRect();
+    gesture = {
+      zoom,
+      anchor: locate(e.clientX, e.clientY),
+      origin: `${e.clientX - c.left}px ${e.clientY - c.top}px`,
+      timer: null,
+    };
+  }
+  gesture.zoom = clamp_zoom(gesture.zoom * Math.exp(-dy * 0.002));
+  preview_zoom();
+  clearTimeout(gesture.timer);
+  gesture.timer = setTimeout(() => {
+    const g = gesture;
+    gesture = null;
+    if (Math.abs(g.zoom - zoom) > 0.001) {
+      set_zoom(g.zoom, g.anchor);
+    } else {
+      const column = view.querySelector(".pdf-pages");
+      if (column) column.style.transform = "";
+      show_zoom();
+    }
+  }, 200);
+}, { passive: false });
 
 document.getElementById("zoom-in").addEventListener("click", () => set_zoom(zoom * 1.2));
 document.getElementById("zoom-out").addEventListener("click", () => set_zoom(zoom / 1.2));
