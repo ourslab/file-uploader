@@ -8,6 +8,9 @@ Node.js（Express）+ SQLite で動き、pm2 で常駐させます。
 - Node.js 22.13 以上（標準の SQLite `node:sqlite` を使うので、ネイティブモジュールのビルドは不要）、pm2（`npm install -g pm2`）
 - 変換に使うコマンド: ImageMagick（`convert`, `identify`）、Ghostscript（`gs`）、`zip` / `unzip`、
   TeX Live（`platex`, `dvipdfmx` など）、`pdfjam`（PDF の結合）
+- 動画・URL からの保存（任意。無ければそのメニューが使えないだけ）: `ffmpeg` / `ffprobe`、`bwrap`（bubblewrap。
+  ffmpeg と yt-dlp をサンドボックスで動かす）、`python3`、`yt-dlp`。YouTube の保存には yt-dlp が JavaScript の実行に
+  使う `node`（`/usr/bin/node` など PATH 上のもの）も必要です。状態は管理者ページの **System → Video tools** で確認できます。
 
 ## セットアップ
 
@@ -50,6 +53,26 @@ pm2 logs file-uploader               # 起動時の管理者のユーザ名と�
 | `tls` | `null` | Node で直接 HTTPS にする場合 `{"cert": "fullchain.pem", "key": "privkey.pem"}` |
 | `http_redirect_port` | `null` | `tls` 使用時、このポートの HTTP を HTTPS にリダイレクト（例: 80） |
 | `max_upload_files` / `max_upload_bytes` | `100` / 1 GiB | 1 リクエストあたりの上限（ブラウザが大きなアップロードを分割します） |
+| `yt_dlp_dir` | `""` | `yt-dlp` が PATH に無いときに置いてあるディレクトリ（環境変数 `YT_DLP_DIR` でも指定可） |
+| `max_jobs` / `max_jobs_per_user` | `1` / `5` | 同時に動かす動画ジョブの数（残りは順番待ち）と、1 ユーザが積める数 |
+
+## 変換と動画のジョブ
+
+ファイル一覧の変換メニュー（右クリック / 選択して Convert）:
+
+- 画像: PDF にまとめる、GIF アニメ / MP4 動画にする（選んだ順に 1 枚ずつ）、メタデータ（EXIF・GPS）の削除
+- PDF: 各ページを JPG に（300 dpi）、結合
+- ZIP: 展開（`<名前>/` の下へ。5000 ファイル / 4 GiB まで、パスのはみ出し・シンボリックリンクは無視）
+- 動画: MP4（H.265）への変換 — 時間がかかるのでジョブとして裏で動きます
+
+ツールバーの **Save from URL** で、YouTube などの URL から動画（または画像）を保存できます。開始・終了時刻で切り出し、
+画質（高画質 / 標準 / 速さ優先 = x265 の preset slow / medium / veryfast）を選べます。
+
+ジョブは右下のパネルに進捗が出ます。情報を取得 → ダウンロード → 変換 → 保存 の段階ごとに区切ったバーで、
+ダウンロードは映像・音声それぞれのバイト数、変換は ffmpeg の再生位置から、速度（倍速）と残り時間を表示します。
+タブのタイトルにも % が出て、終わるとデスクトップ通知します。キャンセルでき、サーバ再起動時に動いていたジョブは失敗扱いになります。
+コマンドは `tools/`（favorite-configurations の `ffmpeg-*`。`ffmpeg-video` に進捗用の `--events` と `--preset` を追加）を
+`nice` 付きで実行し、URL はローカルネットワーク宛てを拒否します（`ffmpeg-urlcheck`）。
 
 ## メール（Resend）
 
@@ -127,7 +150,7 @@ phpMyAdmin の代わりです。
   パスワード再設定メールの送信、パスワードの設定・削除、名前の変更（タグ・ファイル・誕生日も移動）、
   管理者権限の付与、全ブラウザのログアウト、削除
 - **Browsers**: ブラウザ（Cookie）と IP アドレスの対応の確認・削除
-- **System**: メール設定の確認とテスト送信、データベースのバックアップのダウンロード
+- **System**: メール設定の確認とテスト送信、データベースのバックアップのダウンロード、動画用コマンドの有無と最近のジョブ
 
 管理者ページには、サーバを再起動してログに出る起動時の管理者でいつでも入れます。コマンドラインでも操作できます。
 
@@ -202,6 +225,7 @@ server {
 server/app.js          Express の設定とルーティング
 server/uploader.js     ファイルアップローダ（/file-uploader/）
 server/conversions.js  ファイル変換と TeX のコンパイル（tex2pdf.sh）
+server/jobs.js         時間のかかる変換（URL からの保存、動画の変換）のジョブと進捗
 server/editor.js       LaTeX エディタ（/latex-editor/）
 server/slack.js        Slack アーカイブ（/slack-archiver/）
 server/auth.js         ユーザの判別（IP＋ブラウザ / パスワード）
@@ -211,5 +235,6 @@ server/mail.js         メール送信（nodemailer + Resend の SMTP）
 server/db.js           SQLite のテーブルと設定
 server/cli.js          コマンドラインの管理ツール
 scripts/import-mysql.js  MySQL（PHP 版）からの移行
+tools/                 ffmpeg / yt-dlp をサンドボックスで動かすスクリプト
 file-uploader/, latex-editor/, slack-archiver/, admin/   ブラウザ側の JS / CSS / 画像
 ```

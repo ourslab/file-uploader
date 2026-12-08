@@ -1,0 +1,124 @@
+#! /usr/bin/env python3
+"""Splits `yt-dlp -J` output into what ffmpeg needs to read each stream.
+
+    ffmpeg-ytdlp-streams INFO_JSON DIRECTORY
+
+For each stream yt-dlp selected (ROLE: video and audio when they are
+separate, av when one stream has both, or when the video and the audio
+yt-dlp chose are the same URL, so that it is read and converted once), writes into
+DIRECTORY:
+    ROLE.url          the URL of the stream
+    ROLE.protocol     https, http or hls (others are refused)
+    ROLE.user_agent   the User-Agent to send (may be empty)
+    ROLE.referer      the Referer to send (may be empty)
+    ROLE.headers      the other headers, "Name: value" CRLF-terminated
+    ROLE.cookies.txt  the cookies to send, as a Netscape cookies.txt
+and prints the roles, one per line.
+
+Headers that carry credentials (Authorization, API keys, tokens) are
+refused: ffmpeg would get them on its command line, where every user of the
+machine can read them; --yt-dlp-download is the way for such sites.
+"""
+
+import json
+import os
+import re
+import sys
+
+PROTOCOLS = {"https": "https", "http": "http", "m3u8_native": "hls", "m3u8": "hls"}
+SECRET_HEADER = re.compile(r"authorization|api-?key|token|secret|password|auth|session|signature", re.I)
+COOKIE_ATTRIBUTES = {"domain", "path", "expires", "max-age", "secure", "httponly", "samesite", "comment", "version"}
+
+
+def clean(text):
+    """A header value without line breaks or other control characters."""
+    return "".join(c for c in str(text) if c >= " " and c != "\x7f")
+
+
+def parse_cookies(text, url):
+    """Netscape lines of yt-dlp's Set-Cookie-like "cookies" field."""
+    cookies = []
+    for token in (t.strip() for t in text.split(";")):
+        if not token:
+            continue
+        key, _, value = token.partition("=")
+        key = key.strip()
+        if key.lower() in COOKIE_ATTRIBUTES and cookies:
+            cookies[-1][key.lower()] = value.strip()
+        elif key:
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            cookies.append({"name": key, "value": value})
+    host = url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+    lines = ["# Netscape HTTP Cookie File"]
+    for c in cookies:
+        domain = c.get("domain") or host
+        expires = c.get("expires", "0")
+        lines.append("\t".join([
+            clean(domain), "TRUE" if domain.startswith(".") else "FALSE", clean(c.get("path") or "/"),
+            "TRUE" if "secure" in c else "FALSE", expires if expires.isdigit() else "0",
+            clean(c["name"]), clean(c["value"]),
+        ]))
+    return "\n".join(lines) + "\n"
+
+
+def write(directory, name, text):
+    path = os.path.join(directory, name)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage: ffmpeg-ytdlp-streams INFO_JSON DIRECTORY")
+    with open(sys.argv[1], encoding="utf-8") as f:
+        info = json.load(f)
+    formats = info.get("requested_formats") or [info]
+
+    roles = {}
+    for fmt in formats:
+        has_video = fmt.get("vcodec") not in (None, "none")
+        has_audio = fmt.get("acodec") not in (None, "none")
+        if len(formats) == 1:
+            role = "av"
+        elif has_video and "video" not in roles:
+            role = "video"
+        elif has_audio and not has_video and "audio" not in roles:
+            role = "audio"
+        else:
+            continue
+        roles[role] = fmt
+
+    video, audio = roles.get("video"), roles.get("audio")
+    if video and audio and all(video.get(k) == audio.get(k) for k in ("url", "http_headers", "cookies")):
+        roles = {"av": dict(video, acodec=audio.get("acodec"))}
+
+    for role, fmt in roles.items():
+        protocol = PROTOCOLS.get(fmt.get("protocol", ""))
+        if protocol is None:
+            sys.exit(f"ffmpeg-ytdlp-streams: the {role} stream ({fmt.get('format_id')}) uses "
+                     f"{fmt.get('protocol')}, which ffmpeg-video cannot stream; use --yt-dlp-download")
+        url = fmt.get("url", "")
+        if not url.startswith(("http://", "https://")) or clean(url) != url or " " in url:
+            sys.exit(f"ffmpeg-ytdlp-streams: the {role} stream has no usable http(s) URL")
+        headers = {k: clean(v) for k, v in (fmt.get("http_headers") or {}).items()}
+        user_agent = headers.pop("User-Agent", "")
+        referer = headers.pop("Referer", "")
+        headers.pop("Cookie", None)
+        secret = sorted(k for k in headers if SECRET_HEADER.search(k))
+        if secret:
+            sys.exit(f"ffmpeg-ytdlp-streams: the {role} stream needs the header(s) {', '.join(secret)}, "
+                     f"which would show on ffmpeg's command line; use --yt-dlp-download")
+        write(sys.argv[2], f"{role}.url", url)
+        write(sys.argv[2], f"{role}.protocol", protocol)
+        write(sys.argv[2], f"{role}.user_agent", user_agent)
+        write(sys.argv[2], f"{role}.referer", referer)
+        write(sys.argv[2], f"{role}.headers", "".join(f"{clean(k)}: {v}\r\n" for k, v in headers.items()))
+        write(sys.argv[2], f"{role}.cookies.txt", parse_cookies(fmt.get("cookies") or "", url))
+        print(role)
+
+
+if __name__ == "__main__":
+    main()

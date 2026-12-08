@@ -1,0 +1,170 @@
+#! /bin/bash
+# Shared by ffmpeg-video and ffmpeg-image: they source it (source ffmpeg-common).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  echo "ffmpeg-common is sourced by ffmpeg-video and ffmpeg-image, not run" >&2
+  exit 2
+fi
+#
+# Set before using: COOKIES (cookies.txt or empty), COOKIE_PAIRS (--cookie
+# values), WORK_DIR (private working directory, made by make_work_dir),
+# ALLOW_HOSTS (hosts the user asked for), ALLOW_LOCAL_NETWORK (TRUE/FALSE).
+
+FFMPEG_SCRIPT_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+SANDBOX="${FFMPEG_SCRIPT_DIR}/ffmpeg-sandbox"
+LOOPBACK="${FFMPEG_SCRIPT_DIR}/ffmpeg-loopback"
+# The User-Agent to send: keep it that of the browser (update it with the
+# browser). Sites that tie cookies to the browser (Cloudflare and others)
+# answer 403 unless it is the very User-Agent the cookies were given to.
+USER_AGENT="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+MAX_PIXELS=$((16384 * 16384))  # refuse larger frames (memory bombs)
+ulimit -c 0                    # no core dumps holding cookies
+
+need_argument() {
+  if [ $# -lt 2 ] || [ -z "$2" ]; then
+    echo "Option $1 needs a value" >&2
+    exit 1
+  fi
+}
+
+# Prints a command, quoted so that it can be pasted back into a shell.
+print_command() {
+  printf '%q ' "$@"
+  echo
+}
+
+is_url() {
+  [[ "$1" =~ ^https?:// ]]
+}
+
+# Prints the host of URL $1 (lowercase, without brackets or port).
+url_host() {
+  [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*://([^/?#@]*@)?(\[[^]/?#]*\]|[^]/?#:]*) ]] || return 1
+  local host="${BASH_REMATCH[2]#[}"
+  host="${host%]}"
+  printf '%s\n' "${host,,}"
+}
+
+# On exit: stops the loopback server and removes WORK_DIR and the other
+# temporary files.
+TEMP_PATHS=()
+WORK_DIR=""
+cleanup() {
+  stop_loopback
+  if [ -n "${WORK_DIR}" ]; then
+    TEMP_PATHS+=("${WORK_DIR}")
+  fi
+  if [ ${#TEMP_PATHS[@]} -gt 0 ]; then
+    rm -rf -- "${TEMP_PATHS[@]}"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+# make_work_dir DIR: makes WORK_DIR, a private (0700) directory in DIR for
+# the intermediate files; removed on exit. In
+# DIR, so that the results are moved into place without copying.
+make_work_dir() {
+  WORK_DIR="$(mktemp -d "$1/.ffmpeg-work.XXXXXX")" || exit 1
+}
+
+# publish SRC DEST: moves what the sandbox wrote (SRC) to DEST, if it is a
+# regular file (not a link to somewhere else, not a hard link), without
+# replacing an existing DEST.
+publish() {
+  if [ -L "$1" ] || [ ! -f "$1" ] || [ "$(stat -c %h -- "$1")" != 1 ]; then
+    echo "The sandbox did not leave a regular file as $1" >&2
+    return 1
+  fi
+  chmod 600 -- "$1"
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    echo "$2 exists already; not replaced" >&2
+    return 1
+  fi
+  mv -n -T -- "$1" "$2" && [ ! -e "$1" ]
+}
+
+# prepare_cookies URL...: asks for the values of --cookie NAME (without
+# =VALUE, so that the value is in no command line nor shell history), then
+# writes the cookies of --cookie for the sites of the URLs, with those of
+# --cookies, into a private cookies.txt in WORK_DIR, and points COOKIES at it.
+prepare_cookies() {
+  local index name value
+  [ ${#COOKIE_PAIRS[@]} -gt 0 ] || return 0
+  if [ $# -eq 0 ]; then
+    echo "--cookie needs an http(s) input URL to know the site" >&2
+    exit 1
+  fi
+  for index in "${!COOKIE_PAIRS[@]}"; do
+    name="${COOKIE_PAIRS[${index}]}"
+    if [[ "${name}" != *=* ]]; then
+      if ! { read -r -s -p "Value of the cookie ${name}: " value </dev/tty 2>/dev/tty; } 2>/dev/null; then
+        echo "--cookie ${name}: no terminal to ask for the value; give ${name}=VALUE" >&2
+        exit 1
+      fi
+      echo >/dev/tty
+      COOKIE_PAIRS[${index}]="${name}=${value}"
+    fi
+  done
+  install -m 600 /dev/null "${WORK_DIR}/cookies.txt" || exit 1
+  {
+    echo "# Netscape HTTP Cookie File"
+    if [ -n "${COOKIES}" ]; then
+      cat -- "${COOKIES}"
+    fi
+    printf '%s\n' "${COOKIE_PAIRS[@]}" | "${FFMPEG_SCRIPT_DIR}/ffmpeg-cookies" "$@"
+  } >"${WORK_DIR}/cookies.txt" || exit 1
+  COOKIE_PAIRS=()
+  COOKIES="${WORK_DIR}/cookies.txt"
+}
+
+# check_urls: fails if a URL of stdin points into the local network (other
+# than the hosts of ALLOW_HOSTS), unless ALLOW_LOCAL_NETWORK is TRUE.
+check_urls() {
+  if [ "${ALLOW_LOCAL_NETWORK}" = "TRUE" ]; then
+    cat >/dev/null
+    return 0
+  fi
+  local -a opt=()
+  local host
+  for host in "${ALLOW_HOSTS[@]}"; do
+    opt+=(--allow-host "${host}")
+  done
+  python3 -I "${FFMPEG_SCRIPT_DIR}/ffmpeg-urlcheck" "${opt[@]}"
+}
+
+# start_loopback redirect URL | start_loopback playlist FILE: starts
+# ffmpeg-loopback with the cookies and sets LOOPBACK_URL to the URL to give
+# ffmpeg. The URL goes to the server on its stdin, so that ffmpeg's command
+# line shows only the loopback URL. One at a time; stop_loopback stops it.
+LOOPBACK_PID=""
+start_loopback() {
+  local -a opt
+  if [ "$1" = "redirect" ]; then
+    opt=(--redirect -)
+  else
+    opt=(--playlist "$2")
+  fi
+  if [ -n "${COOKIES}" ]; then
+    opt+=(--cookies "${COOKIES}")
+  fi
+  coproc LOOPBACK_SERVER { exec python3 -I "${LOOPBACK}" "${opt[@]}"; }
+  LOOPBACK_PID="${LOOPBACK_SERVER_PID}"
+  if [ "$1" = "redirect" ]; then
+    printf '%s\n' "$2" >&"${LOOPBACK_SERVER[1]}"
+  fi
+  LOOPBACK_URL=""
+  read -r -t 10 LOOPBACK_URL <&"${LOOPBACK_SERVER[0]}"
+  if [ -z "${LOOPBACK_URL}" ]; then
+    echo "Could not start ffmpeg-loopback" >&2
+    stop_loopback
+    return 1
+  fi
+}
+stop_loopback() {
+  if [ -n "${LOOPBACK_PID}" ]; then
+    kill "${LOOPBACK_PID}" 2>/dev/null
+    wait "${LOOPBACK_PID}" 2>/dev/null
+    LOOPBACK_PID=""
+  fi
+}

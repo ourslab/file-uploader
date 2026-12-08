@@ -1,0 +1,144 @@
+#! /usr/bin/env python3
+"""Writes the seccomp filter of ffmpeg-sandbox (classic BPF) to stdout.
+
+    ffmpeg-seccomp [--arch x86_64|aarch64] >filter.bpf   (then: bwrap --seccomp FD ...)
+
+For the architecture of this machine (x86_64 or aarch64; others are
+refused, exit status 3), or the one of --arch.
+
+The sandboxed programs (ffmpeg, curl, yt-dlp) need none of what it refuses:
+  - socket(AF_UNIX): with the host network shared, a UNIX socket could reach
+    the abstract sockets of the host, such as the X server (keystrokes,
+    screen); socketpair() stays allowed
+  - new namespaces (unshare, setns, clone with CLONE_NEW*; clone3 answers
+    ENOSYS so that libc falls back to clone), mounts, ptrace and reading or
+    writing other processes, keyrings, bpf, userfaultfd, perf events,
+    io_uring, kernel modules, kexec, reboot, swap, syslog, raw I/O ports
+  - the x32 ABI, 32-bit calls and any other architecture than that of the
+    filter (the process is killed: SIGSYS, exit status 159)
+Refused calls fail with EPERM.
+"""
+
+import argparse
+import platform
+import struct
+import sys
+
+AF_UNIX = 1
+CLONE_NEW_FLAGS = 0x7E020080  # NEWNS NEWCGROUP NEWUTS NEWIPC NEWUSER NEWPID NEWNET NEWTIME
+EPERM, ENOSYS = 1, 38
+
+# Numbers 424 and up are the same on every architecture.
+COMMON = {
+    "io_uring_setup": 425, "io_uring_enter": 426, "io_uring_register": 427,
+    "open_tree": 428, "move_mount": 429, "fsopen": 430, "fsconfig": 431,
+    "fsmount": 432, "fspick": 433, "clone3": 435, "mount_setattr": 442,
+}
+ARCHITECTURES = {
+    # arch/x86/entry/syscalls/syscall_64.tbl
+    "x86_64": {
+        "audit_arch": 0xC000003E,
+        "x32_bit": 0x40000000,
+        "socket": 41, "clone": 56,
+        "denied": {
+            "ptrace": 101, "syslog": 103, "vhangup": 153, "pivot_root": 155, "chroot": 161,
+            "acct": 163, "mount": 165, "umount2": 166, "swapon": 167, "swapoff": 168,
+            "reboot": 169, "iopl": 172, "ioperm": 173, "init_module": 175, "delete_module": 176,
+            "quotactl": 179, "lookup_dcookie": 212, "kexec_load": 246, "add_key": 248,
+            "request_key": 249, "keyctl": 250, "unshare": 272, "perf_event_open": 298,
+            "fanotify_init": 300, "name_to_handle_at": 303, "open_by_handle_at": 304,
+            "setns": 308, "process_vm_readv": 310, "process_vm_writev": 311,
+            "finit_module": 313, "kexec_file_load": 320, "bpf": 321, "userfaultfd": 323,
+        },
+    },
+    # include/uapi/asm-generic/unistd.h
+    "aarch64": {
+        "audit_arch": 0xC00000B7,
+        "x32_bit": None,
+        "socket": 198, "clone": 220,
+        "denied": {
+            "lookup_dcookie": 18, "umount2": 39, "mount": 40, "pivot_root": 41, "chroot": 51,
+            "vhangup": 58, "quotactl": 60, "acct": 89, "unshare": 97, "kexec_load": 104,
+            "init_module": 105, "delete_module": 106, "syslog": 116, "ptrace": 117,
+            "reboot": 142, "add_key": 217, "request_key": 218, "keyctl": 219,
+            "swapon": 224, "swapoff": 225, "perf_event_open": 241, "fanotify_init": 262,
+            "name_to_handle_at": 264, "open_by_handle_at": 265, "setns": 268,
+            "process_vm_readv": 270, "process_vm_writev": 271, "finit_module": 273,
+            "bpf": 280, "userfaultfd": 282, "kexec_file_load": 294,
+        },
+    },
+}
+ALIASES = {"amd64": "x86_64", "arm64": "aarch64"}
+
+# BPF instruction classes and fields
+LD_W_ABS = 0x20         # BPF_LD | BPF_W | BPF_ABS
+JEQ_K = 0x15            # BPF_JMP | BPF_JEQ | BPF_K
+JGE_K = 0x35            # BPF_JMP | BPF_JGE | BPF_K
+JSET_K = 0x45           # BPF_JMP | BPF_JSET | BPF_K
+RET_K = 0x06            # BPF_RET | BPF_K
+RET_KILL_PROCESS = 0x80000000
+RET_ALLOW = 0x7FFF0000
+RET_ERRNO = 0x00050000
+
+OFFSET_NR, OFFSET_ARCH, OFFSET_ARG0_LOW = 0, 4, 16
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--arch", default=platform.machine())
+    arch_name = parser.parse_args().arch.lower()
+    arch_name = ALIASES.get(arch_name, arch_name)
+    if arch_name not in ARCHITECTURES:
+        print(f"ffmpeg-seccomp: no filter for the {arch_name} architecture "
+              f"(only {', '.join(ARCHITECTURES)})", file=sys.stderr)
+        sys.exit(3)
+    arch = ARCHITECTURES[arch_name]
+    denied = dict(arch["denied"])
+    denied.update({k: v for k, v in COMMON.items() if k != "clone3"})
+
+    program = []          # (code, jt, jf, k); jumps are to labels, resolved below
+    labels = {}
+
+    def emit(code, k=0, jt=0, jf=0):
+        program.append([code, jt, jf, k])
+
+    def label(name):
+        labels[name] = len(program)
+
+    emit(LD_W_ABS, OFFSET_ARCH)
+    emit(JEQ_K, arch["audit_arch"], 1, 0)
+    emit(RET_K, RET_KILL_PROCESS)
+    emit(LD_W_ABS, OFFSET_NR)
+    if arch["x32_bit"] is not None:
+        emit(JGE_K, arch["x32_bit"], "eperm", 0)
+    for number in sorted(denied.values()):
+        emit(JEQ_K, number, "eperm", 0)
+    emit(JEQ_K, COMMON["clone3"], "enosys", 0)
+    emit(JEQ_K, arch["socket"], "socket", 0)
+    emit(JEQ_K, arch["clone"], "clone", 0)
+    emit(RET_K, RET_ALLOW)
+    label("socket")
+    emit(LD_W_ABS, OFFSET_ARG0_LOW)
+    emit(JEQ_K, AF_UNIX, "eperm", 0)
+    emit(RET_K, RET_ALLOW)
+    label("clone")
+    emit(LD_W_ABS, OFFSET_ARG0_LOW)
+    emit(JSET_K, CLONE_NEW_FLAGS, "eperm", 0)
+    emit(RET_K, RET_ALLOW)
+    label("eperm")
+    emit(RET_K, RET_ERRNO | EPERM)
+    label("enosys")
+    emit(RET_K, RET_ERRNO | ENOSYS)
+
+    out = bytearray()
+    for index, (code, jt, jf, k) in enumerate(program):
+        jt = labels[jt] - index - 1 if isinstance(jt, str) else jt
+        jf = labels[jf] - index - 1 if isinstance(jf, str) else jf
+        if not (0 <= jt <= 255 and 0 <= jf <= 255):
+            sys.exit("ffmpeg-seccomp: jump out of range")
+        out += struct.pack("<HBBI", code, jt, jf, k)
+    sys.stdout.buffer.write(out)
+
+
+if __name__ == "__main__":
+    main()

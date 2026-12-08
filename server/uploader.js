@@ -569,6 +569,10 @@ async function process_files_convert(c) {
   // Files in other users' tags may be converted too; the outputs then cannot be removed
   // by this user, just like uploads there (the client asks for confirmation first).
   let available = C.get_conversions_for(c, data);
+  if (available[conv_id] && available[conv_id].job) {
+    c.warn.push("This conversion runs in the background: start it from the Convert menu.");
+    return;
+  }
   if (!available[conv_id]) {
     c.warn.push("This conversion is not available for the file.");
     return;
@@ -796,6 +800,11 @@ function show_convert_menu(c, data) {
   }
   let o = "<details class=\"menu\"><summary class=\"btn btn-accent\">Convert</summary><div class=\"menu-list\">";
   for (let [id, conv] of Object.entries(conversions)) {
+    if (conv.job) {
+      // Runs in the background with a progress bar (jobs.js).
+      o += `<button type="button" onclick="open_job_dialog({ kind: 'video', file: ${data.id}, name: ${h(U.js(unsafe_str(data.name)))} }, this)">${conv.label}<small>runs in the background · may take long</small></button>`;
+      continue;
+    }
     let hint = conv.group ? "<small>uses every matching file of this upload</small>" : "";
     o += `<button type="button" onclick="file_convert(${data.id}, '${id}', this)">${conv.label}${hint}</button>`;
   }
@@ -1037,6 +1046,7 @@ function icon(name) {
     image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
     images: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
+    download: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
     cake: '<path d="M4 20V13a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M2 20h20M4 15c2 1.5 4 1.5 6 0s4-1.5 6 0 4 1.5 4 0"/><path d="M12 11V7m0-4 1 2-1 2-1-2z"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
@@ -1127,6 +1137,7 @@ async function handle(req, res) {
     if (c.reload_time > 0) {
       js_onload += "setup_next_reload();";
     }
+    js_onload += "jobs_start();";
     js_onload += "document.body.ondragover = upload_dragover;";
     js_onload += "document.body.ondrop = file_uploader_screen;";
     js_onload += "document.body.onmouseover = hide_upload_screen;";
@@ -1306,6 +1317,11 @@ function full_page(c, v) {
             ${icon("folder")}<span>Folder</span>
             <input type="file" id="folder-uploader-selector" webkitdirectory multiple>
           </label>
+        </li>
+        <li>
+          <a class="tb-btn" onclick="open_job_dialog({ kind: 'url-video' })" title="Save a video (YouTube and other sites) or an image from its URL">
+            ${icon("download")}<span>Save from URL</span>
+          </a>
         </li>
         <li class="tb-sep"></li>
         <li>

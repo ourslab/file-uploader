@@ -139,6 +139,29 @@ ensure_column("Users", "startup_admin", "INTEGER NOT NULL DEFAULT 0");
 ensure_column("UserTokens", "authenticated", "INTEGER NOT NULL DEFAULT 0");
 ensure_column("SentFiles", "hidden_at", "TEXT DEFAULT NULL");
 
+// Long jobs (server/jobs.js): saving a video or image from a URL, converting a video.
+// The progress of a running job is kept in memory and written here now and then.
+db.exec(`
+CREATE TABLE IF NOT EXISTS Jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  tag TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  source TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'queued',
+  state TEXT NOT NULL DEFAULT '{}',
+  message TEXT DEFAULT NULL,
+  log TEXT DEFAULT NULL,
+  result_file_id INTEGER DEFAULT NULL,
+  dismissed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now', 'localtime')),
+  started_at TEXT DEFAULT NULL,
+  finished_at TEXT DEFAULT NULL
+);
+CREATE INDEX IF NOT EXISTS Jobs_user ON Jobs(user_id, status);
+`);
+
 // Account applications (/signup): an administrator approves or rejects them.
 db.exec(`
 CREATE TABLE IF NOT EXISTS Applications (

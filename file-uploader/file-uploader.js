@@ -1287,6 +1287,9 @@ function open_profile(opts={}) {
   dialog.querySelector("#profile-title").textContent = title;
   dialog.querySelector(".profile-lead").textContent = lead;
   dialog.querySelector(".profile-later").textContent = opts.auto ? "あとで" : "キャンセル";
+  if (profile.simple && dialog.querySelector(".profile-hint")) {
+    dialog.querySelector(".profile-hint").textContent = "新しい名前を入力するとユーザが作られます。既存の名前を選ぶとそのユーザに切り替わります。";
+  }
   let list = dialog.querySelector("datalist");
   (mode == "profile" ? profile.names : []).forEach(n => {
     let o = document.createElement("option");
@@ -1750,3 +1753,431 @@ window.addEventListener("load", function() {
     folder_selector.addEventListener("change", file_send);
   }
 });
+
+// ---- background jobs: saving from a URL, video conversion (server/jobs.js) ----
+// The server runs them; this page polls their state and draws a progress bar per job:
+// one segment per phase (fetch → download → encode → save), sized by how long the phase
+// usually takes, with the time left, the speed and, for long encodings, the position in
+// the video. The jobs go on when the page is closed; their state is there on return.
+const JOB_PHASES = { fetch: "情報を取得", download: "ダウンロード", encode: "変換", finish: "保存" };
+const JOB_KINDS = { "url-video": "動画を保存", "url-image": "画像を保存", "video": "MP4 (H.265) に変換" };
+const JOB_NOUNS = { "url-video": "動画の保存", "url-image": "画像の保存", "video": "MP4 への変換" };
+let jobs_timer = null;
+let jobs_known = new Map();   // id -> last status (to notice when one ends)
+let jobs_base_title = null;
+
+function jobs_url(suffix = "") {
+  return "/file-uploader/jobs" + suffix + "?api=1";
+}
+function fmt_clock(sec) {
+  if (!(sec >= 0)) return "";
+  sec = Math.round(sec);
+  let h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+}
+function fmt_span(sec) {
+  if (!(sec >= 0)) return "";
+  sec = Math.round(sec);
+  if (sec < 60) return sec + "秒";
+  let h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60;
+  if (h) return h + "時間" + (m ? m + "分" : "");
+  return m + "分" + (sec % 60 && m < 10 ? (sec % 60) + "秒" : "");
+}
+function fmt_eta(sec) {
+  if (!(sec >= 0) || !isFinite(sec)) return "";
+  if (sec < 5) return "まもなく完了";
+  // Rounded more coarsely when far, so that it does not jump about.
+  if (sec > 600) sec = Math.round(sec / 60) * 60;
+  return "残り約 " + fmt_span(sec);
+}
+function fmt_size(bytes) {
+  if (!(bytes > 0)) return "";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
+  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
+}
+
+function jobs_start() {
+  if (embed_mode) return;
+  jobs_poll();
+}
+function jobs_schedule(ms) {
+  clearTimeout(jobs_timer);
+  jobs_timer = ms ? setTimeout(jobs_poll, ms) : null;
+}
+function jobs_poll() {
+  fetch(jobs_url(), { credentials: "same-origin", headers: { "Accept": "application/json" } })
+  .then(r => (r.ok ? r.json() : null))
+  .then(data => {
+    if (!data) return jobs_schedule(30000);
+    window.job_tools = data.tools;
+    jobs_render(data.jobs);
+    let active = data.jobs.filter(j => j.status == "running" || j.status == "queued");
+    // Often while something runs (the bar moves smoothly between polls anyway).
+    jobs_schedule(active.some(j => j.status == "running") ? 1000 : active.length ? 3000 : 0);
+  })
+  .catch(() => jobs_schedule(10000));
+}
+
+function jobs_panel() {
+  let panel = document.getElementById("jobs-panel");
+  if (panel) return panel;
+  panel = document.createElement("section");
+  panel.id = "jobs-panel";
+  panel.innerHTML = `
+    <header class="jobs-head">
+      <span class="jobs-title"></span>
+      <button type="button" class="jobs-toggle" title="小さくする / 広げる" aria-label="小さくする / 広げる"></button>
+    </header>
+    <div class="jobs-list"></div>`;
+  panel.querySelector(".jobs-head").onclick = () => {
+    panel.classList.toggle("is-collapsed");
+    try { localStorage.setItem("jobs_collapsed", panel.classList.contains("is-collapsed") ? "1" : ""); } catch (e) {}
+    jobs_layout();
+  };
+  try { if (localStorage.getItem("jobs_collapsed")) panel.classList.add("is-collapsed"); } catch (e) {}
+  document.body.appendChild(panel);
+  return panel;
+}
+// Keep the messages (#info) above the panel.
+function jobs_layout() {
+  let panel = document.getElementById("jobs-panel");
+  let h = panel && panel.classList.contains("is-visible") ? panel.offsetHeight + 12 : 0;
+  document.documentElement.style.setProperty("--jobs-h", h + "px");
+}
+
+function jobs_render(jobs) {
+  let panel = jobs_panel();
+  let list = panel.querySelector(".jobs-list");
+  let seen = new Set();
+  for (let job of jobs) {
+    seen.add(String(job.id));
+    let card = list.querySelector(`.job[data-id="${job.id}"]`);
+    if (!card) {
+      card = job_card(job);
+      // Newest first.
+      list.prepend(card);
+    }
+    job_update(card, job);
+    let before = jobs_known.get(job.id);
+    if (before && before != job.status && (job.status == "done" || job.status == "failed")) {
+      job_finished(job);
+    }
+    jobs_known.set(job.id, job.status);
+  }
+  for (let card of list.querySelectorAll(".job")) {
+    if (!seen.has(card.dataset.id)) card.remove();
+  }
+  let active = jobs.filter(j => j.status == "running" || j.status == "queued");
+  panel.classList.toggle("is-visible", jobs.length > 0);
+  panel.querySelector(".jobs-title").textContent = active.length
+    ? `処理中のジョブ ${active.length} 件` : "ジョブ";
+  // The progress in the tab title, so that it shows from another tab.
+  if (jobs_base_title === null) jobs_base_title = document.title;
+  let running = jobs.find(j => j.status == "running");
+  document.title = running ? `${Math.floor(running.progress * 100)}% · ${jobs_base_title}` : jobs_base_title;
+  jobs_layout();
+}
+
+function job_card(job) {
+  let card = document.createElement("article");
+  card.className = "job";
+  card.dataset.id = job.id;
+  card.innerHTML = `
+    <div class="job-top">
+      <div class="job-names">
+        <span class="job-kind"></span>
+        <span class="job-name"></span>
+      </div>
+      <span class="job-percent"></span>
+    </div>
+    <ol class="job-steps"></ol>
+    <div class="job-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"></div>
+    <div class="job-info">
+      <span class="job-status"></span>
+      <span class="job-actions"></span>
+    </div>`;
+  let steps = card.querySelector(".job-steps");
+  let bar = card.querySelector(".job-bar");
+  for (let p of job.phases) {
+    let li = document.createElement("li");
+    li.dataset.phase = p.id;
+    li.textContent = JOB_PHASES[p.id] || p.id;
+    steps.appendChild(li);
+    let seg = document.createElement("div");
+    seg.className = "job-seg";
+    seg.dataset.phase = p.id;
+    // Each phase gets a part of the bar by how long it usually takes (at least a sliver).
+    seg.style.flexGrow = Math.max(p.weight, 0.04);
+    seg.innerHTML = `<div class="job-fill"></div>`;
+    bar.appendChild(seg);
+  }
+  return card;
+}
+
+function job_update(card, job) {
+  let s = job.state || {};
+  let order = job.phases.map(p => p.id);
+  let current = job.status == "done" ? order.length : order.indexOf(s.phase);
+  card.dataset.status = job.status;
+  card.querySelector(".job-kind").textContent = JOB_KINDS[job.kind] || job.kind;
+  let name = card.querySelector(".job-name");
+  name.textContent = job.title || job.source;
+  name.title = job.source;
+  let pct = Math.floor((job.progress || 0) * 100);
+  card.querySelector(".job-percent").textContent = job.status == "running" || job.status == "done" ? pct + "%" : "";
+  card.querySelector(".job-bar").setAttribute("aria-valuenow", pct);
+
+  // How far each phase is; the current one may not know (indeterminate stripes).
+  let known_progress = s.phase == "download" ? !!(s.dl && s.dl.total)
+    : s.phase == "encode" ? s.phase_progress > 0 || !!s.duration
+    : false;
+  for (let [i, id] of order.entries()) {
+    let seg = card.querySelector(`.job-seg[data-phase="${id}"]`);
+    let step = card.querySelector(`.job-steps li[data-phase="${id}"]`);
+    let fill = seg.querySelector(".job-fill");
+    let state = job.status == "queued" ? "pending"
+      : i < current ? "done"
+      : i == current && job.status == "running" ? "active"
+      : i == current && job.status != "done" ? "stopped"
+      : "pending";
+    seg.dataset.state = state;
+    step.dataset.state = state;
+    let width = state == "done" ? 100 : state == "active" || state == "stopped" ? (s.phase_progress || 0) * 100 : 0;
+    fill.style.width = width + "%";
+    seg.classList.toggle("is-indeterminate", state == "active" && !known_progress);
+  }
+  card.querySelector(".job-bar").classList.toggle("is-waiting", job.status == "queued");
+
+  // The line under the bar.
+  let parts = [];
+  if (job.status == "queued") {
+    parts.push(job.position > 1 ? `待機中 · ${job.position} 番目` : "まもなく開始");
+  } else if (job.status == "running") {
+    if (s.phase == "fetch") {
+      parts.push("動画の情報を取得しています…");
+    } else if (s.phase == "download") {
+      let dl = s.dl || {};
+      parts.push("ダウンロード中" + (dl.parts > 1 ? ` (${Math.min(dl.part, dl.parts)}/${dl.parts}: ${dl.part == 1 ? "映像" : "音声"})` : ""));
+      if (dl.total) parts.push(`${fmt_size(dl.done)} / ${fmt_size(dl.total)}`);
+      if (dl.speed) parts.push(fmt_size(dl.speed) + "/s");
+      if (s.eta != null) parts.push(fmt_eta(s.eta));
+    } else if (s.phase == "encode") {
+      let length = s.length || s.duration || 0;
+      parts.push("変換中");
+      if (s.out_time != null) parts.push(length ? `${fmt_clock(s.out_time)} / ${fmt_clock(length)}` : fmt_clock(s.out_time));
+      if (s.speed) parts.push(`${s.speed.toFixed(2)}倍速`);
+      if (s.eta != null) parts.push(fmt_eta(s.eta));
+    } else if (s.phase == "finish") {
+      parts.push("保存しています…");
+    } else {
+      parts.push("処理中…");
+    }
+    if (job.elapsed) parts.push(`経過 ${fmt_span(job.elapsed)}`);
+  } else if (job.status == "done") {
+    parts.push(`完了 · ${fmt_span(job.elapsed)}` + (s.size ? ` · ${fmt_size(s.size)}` : ""));
+  } else if (job.status == "failed") {
+    parts.push(job.message || "失敗しました。");
+  } else if (job.status == "canceled") {
+    parts.push("キャンセルしました。");
+  }
+  let status = card.querySelector(".job-status");
+  status.textContent = parts.join(" · ");
+  status.title = status.textContent;
+
+  // Buttons, rebuilt only when the status changes.
+  let actions = card.querySelector(".job-actions");
+  if (actions.dataset.for != job.status + (job.result ? job.result.id : "")) {
+    actions.dataset.for = job.status + (job.result ? job.result.id : "");
+    actions.innerHTML = "";
+    let button = (text, cls, fn) => {
+      let b = document.createElement("button");
+      b.type = "button";
+      b.className = "job-btn " + cls;
+      b.textContent = text;
+      b.onclick = e => { e.stopPropagation(); fn(); };
+      actions.appendChild(b);
+      return b;
+    };
+    if (job.status == "running" || job.status == "queued") {
+      button("キャンセル", "", () => {
+        if (job.status == "running" && !confirm("このジョブを止めますか？ ここまでの処理は失われます。")) return;
+        job_post(job.id, "/cancel");
+      });
+    } else {
+      if (job.status == "done" && job.result) {
+        let open = document.createElement("a");
+        open.className = "job-btn is-primary";
+        open.href = job.result.url;
+        open.target = "_blank";
+        open.rel = "noopener";
+        open.textContent = "開く";
+        actions.appendChild(open);
+        button("一覧で見る", "", () => {
+          location.href = "/file-uploader/?tag=" + encodeURIComponent(job.result.tag);
+        });
+      }
+      if (job.status == "failed" && job.log) {
+        button("詳細", "", () => show_error_popup(`${JOB_KINDS[job.kind] || job.kind}: ${job.title || job.source}`, job.log));
+      }
+      button("×", "is-close", () => job_post(job.id, "/dismiss"));
+    }
+  }
+}
+function job_post(id, suffix) {
+  fetch(jobs_url("/" + id + suffix), { method: "POST", credentials: "same-origin" })
+  .then(r => r.json())
+  .then(data => {
+    if (data && data.error) add_warning(data.error);
+    jobs_poll();
+  })
+  .catch(err => show_fetch_error("Action failed", err));
+}
+function job_finished(job) {
+  // (system-msg: kept when the files list is reloaded just after)
+  let li = job.status == "done"
+    ? add_info(`${JOB_NOUNS[job.kind] || "ジョブ"}が完了しました: ${h_text(job.result ? job.result.name : job.title)}`, "msg")
+    : add_info(`${JOB_NOUNS[job.kind] || "ジョブ"}に失敗しました: ${h_text(job.message || "")}`, "warn");
+  if (li) li.classList.add("system-msg");
+  if (job.status == "done") ajax_reload();
+  // A desktop notification when the page is not looked at (if allowed).
+  try {
+    if (document.hidden && window.Notification && Notification.permission == "granted") {
+      new Notification(job.status == "done" ? "完了しました" : "失敗しました", { body: job.title || job.source, icon: "/favicon.ico" });
+    }
+  } catch (e) {}
+}
+// Text for add_message / add_warning, which take HTML.
+function h_text(text) {
+  let d = document.createElement("div");
+  d.textContent = text || "";
+  return d.innerHTML;
+}
+
+// The dialog to start a job: a URL (video or image), or the options for converting an
+// uploaded video (opts.file, opts.name).
+function open_job_dialog(opts = {}, button = null) {
+  let menu = button ? button.closest("details") : null;
+  if (menu) menu.open = false;
+  close_job_dialog();
+  let for_file = opts.kind == "video";
+  let dialog = document.createElement("div");
+  dialog.id = "job-dialog";
+  dialog.innerHTML = `
+    <form class="profile-card job-card" novalidate>
+      <div class="profile-hero job-hero">
+        <div class="job-hero-icon" aria-hidden="true">${for_file ? "🎞" : "⤓"}</div>
+        <div>
+          <h2 class="profile-title">${for_file ? "MP4 (H.265) に変換" : "URL から保存"}</h2>
+          <p class="profile-lead">${for_file
+            ? "映像と音声だけを H.265 / AAC の MP4 に変換します（メタデータや字幕は含めません）。同じフォルダに「.h265.mp4」ができます。"
+            : "YouTube などの動画ページや、動画・画像の URL を入力してください。サーバが取得して変換し、あなたのタグに保存します。"}</p>
+        </div>
+      </div>
+      ${for_file ? `<p class="job-file"></p>` : `
+      <label class="profile-field">
+        <span class="profile-label">URL <em>*</em></span>
+        <input name="url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" required>
+      </label>
+      <div class="job-choice" role="radiogroup" aria-label="種類">
+        <label><input type="radio" name="kind" value="url-video" checked><span>動画</span></label>
+        <label><input type="radio" name="kind" value="url-image"><span>画像</span></label>
+      </div>`}
+      <fieldset class="job-video-options">
+        <legend class="profile-label">画質と時間</legend>
+        <div class="job-choice job-quality" role="radiogroup" aria-label="画質と時間">
+          <label><input type="radio" name="quality" value="quality"><span>高画質<small>とても時間がかかる</small></span></label>
+          <label><input type="radio" name="quality" value="normal" checked><span>標準<small>おすすめ</small></span></label>
+          <label><input type="radio" name="quality" value="fast"><span>速さ優先<small>ファイルが大きめ</small></span></label>
+        </div>
+        <details class="job-more">
+          <summary>一部だけ（開始・終了時刻）</summary>
+          <div class="job-times">
+            <label class="profile-field"><span class="profile-label">開始</span><input name="start" placeholder="1:30" inputmode="numeric"></label>
+            <label class="profile-field"><span class="profile-label">終了</span><input name="end" placeholder="2:45" inputmode="numeric"></label>
+          </div>
+          <p class="job-hint">90、1:30、1:02:03 のように入力します。空欄なら最初から・最後まで。</p>
+        </details>
+        <p class="job-hint">長い動画は変換に時間がかかります（標準で動画の長さの数倍程度）。ページを閉じても処理は続き、右下に進み具合が出ます。</p>
+      </fieldset>
+      <p class="profile-error" role="alert"></p>
+      <div class="profile-actions">
+        <button type="button" class="btn job-cancel">やめる</button>
+        <button type="submit" class="btn btn-primary">${for_file ? "変換を始める" : "保存を始める"}</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dialog);
+  let form = dialog.querySelector("form");
+  if (for_file) {
+    dialog.querySelector(".job-file").textContent = opts.name || "";
+  }
+  let tools = window.job_tools;
+  let update_kind = () => {
+    let kind = for_file ? "video" : form.elements.kind.value;
+    dialog.querySelector(".job-video-options").hidden = kind == "url-image";
+    let error = dialog.querySelector(".profile-error");
+    error.textContent = tools && (!tools.ffmpeg || !tools.sandbox || (kind == "url-video" && !tools.yt_dlp))
+      ? "このサーバには必要なプログラムがそろっていないため、使えません。" : "";
+  };
+  if (!for_file) {
+    for (let r of form.elements.kind) r.onchange = update_kind;
+  }
+  update_kind();
+  dialog.querySelector(".job-cancel").onclick = close_job_dialog;
+  dialog.addEventListener("mousedown", e => { if (e.target == dialog) close_job_dialog(); });
+  dialog.addEventListener("keydown", e => { if (e.key == "Escape") close_job_dialog(); });
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    let error = dialog.querySelector(".profile-error");
+    let data = new FormData();
+    let kind = for_file ? "video" : form.elements.kind.value;
+    data.append("kind", kind);
+    if (for_file) {
+      data.append("file", opts.file);
+    } else {
+      let url = form.elements.url.value.trim();
+      if (!/^https?:\/\/\S+$/i.test(url)) {
+        error.textContent = "http:// か https:// で始まる URL を入力してください。";
+        form.elements.url.focus();
+        return;
+      }
+      data.append("url", url);
+    }
+    data.append("quality", form.elements.quality.value);
+    data.append("start", form.elements.start.value.trim());
+    data.append("end", form.elements.end.value.trim());
+    let submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    error.textContent = "";
+    fetch(jobs_url(), { method: "POST", body: data, credentials: "same-origin" })
+    .then(r => r.json().catch(() => ({ error: `Server error (${r.status})` })))
+    .then(res => {
+      if (res.error) {
+        error.textContent = res.error;
+        submit.disabled = false;
+        return;
+      }
+      close_job_dialog();
+      // Ask once to notify when a long job ends while the page is in the background.
+      try {
+        if (window.Notification && Notification.permission == "default") Notification.requestPermission();
+      } catch (e) {}
+      let panel = jobs_panel();
+      panel.classList.remove("is-collapsed");
+      jobs_poll();
+    })
+    .catch(err => {
+      error.textContent = "送信できませんでした: " + err;
+      submit.disabled = false;
+    });
+  });
+  requestAnimationFrame(() => {
+    dialog.classList.add("is-visible");
+    let first = for_file ? form.querySelector("input[name=quality]:checked") : form.elements.url;
+    first.focus();
+  });
+}
+function close_job_dialog() {
+  let dialog = document.getElementById("job-dialog");
+  if (dialog) dialog.remove();
+}

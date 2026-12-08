@@ -1,0 +1,72 @@
+#! /usr/bin/env python3
+"""Refuses URLs that point into the local network (SSRF guard).
+
+    ffmpeg-urlcheck [--allow-host HOST]... <URLS
+
+Reads http(s) URLs, one per line, and fails, printing them, if any of them
+names a host that is, or resolves to, a loopback, private, link-local,
+multicast, reserved or otherwise non-global address: a crafted playlist or
+page could otherwise have ffmpeg send requests to the router, a printer or a
+service on this machine (ffmpeg does only GET, but many such devices act on
+a GET). URLs of the hosts of --allow-host (the host the user asked for) are
+let through without looking. A host that does not resolve is refused too.
+"""
+
+import argparse
+import ipaddress
+import socket
+import sys
+import urllib.parse
+
+
+def bad_address(text):
+    address = ipaddress.ip_address(text.split("%", 1)[0])
+    if isinstance(address, ipaddress.IPv6Address):
+        mapped = address.ipv4_mapped or address.sixtofour
+        if mapped is not None:
+            address = mapped
+    return not address.is_global or address.is_multicast
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--allow-host", action="append", default=[])
+    args = parser.parse_args()
+    allowed = {h.lower().rstrip(".") for h in args.allow_host if h}
+
+    verdicts = {}
+    failed = False
+    for line in sys.stdin:
+        url = line.strip()
+        if not url:
+            continue
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host = (parts.hostname or "").rstrip(".")
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            print(f"ffmpeg-urlcheck: not a URL: {url}", file=sys.stderr)
+            failed = True
+            continue
+        if parts.scheme not in ("http", "https") or not host:
+            print(f"ffmpeg-urlcheck: not an http(s) URL: {url}", file=sys.stderr)
+            failed = True
+            continue
+        if host in allowed:
+            continue
+        if host not in verdicts:
+            try:
+                infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                addresses = sorted({info[4][0] for info in infos})
+                local = [a for a in addresses if bad_address(a)]
+                verdicts[host] = f"is a local network address ({', '.join(local)})" if local else None
+            except (socket.gaierror, UnicodeError, ValueError) as error:
+                verdicts[host] = f"does not resolve ({error})"
+        if verdicts[host]:
+            print(f"ffmpeg-urlcheck: {host} {verdicts[host]}: {url}", file=sys.stderr)
+            failed = True
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

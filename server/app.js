@@ -15,6 +15,7 @@ const pages = require("./pages");
 const uploader = require("./uploader");
 const editor = require("./editor");
 const slack = require("./slack");
+const jobs = require("./jobs");
 
 const ROOT = config.root;
 const app = express();
@@ -174,6 +175,11 @@ app.get("/reset", site, (req, res) => pages.reset_page(req, res));
 app.post("/reset", site, body, pages.reset_post);
 app.post("/logout", site, body, pages.logout_post);
 
+// Long jobs (saving from a URL, video conversion) and their progress, as JSON.
+app.get("/file-uploader/jobs", site, jobs.list);
+app.post("/file-uploader/jobs", site, body, jobs.create);
+app.post("/file-uploader/jobs/:id/cancel", site, body, jobs.cancel);
+app.post("/file-uploader/jobs/:id/dismiss", site, body, jobs.dismiss);
 app.all("/file-uploader/", site, body, (req, res, next) => uploader.handle(req, res).catch(next));
 app.all("/latex-editor/", site, body, (req, res, next) => editor.handle(req, res).catch(next));
 app.get(["/latex-editor/pdf-viewer", "/latex-editor/pdf-viewer.php"], site, editor.pdf_viewer);
@@ -234,6 +240,7 @@ function startup_admin() {
 
 if (require.main === module) {
   startup_admin();
+  jobs.recover();
   const accounts = require("./accounts");
   accounts.purge_tokens();
   setInterval(() => accounts.purge_tokens(), 24 * 3600 * 1000).unref();

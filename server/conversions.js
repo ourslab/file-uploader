@@ -5,9 +5,15 @@ const fs = require("fs");
 const path = require("path");
 const config = require("./config");
 const { db } = require("./db");
-const { q, run, ext_of, stem_of, dirname_of } = require("./util");
+const { q, run, ext_of, stem_of, dirname_of, safe_rel_path } = require("./util");
 
 const TEX2PDF = path.join(__dirname, "tex2pdf.sh");
+const TOOLS = path.join(__dirname, "..", "tools");
+// Kept in step with jobs.VIDEO_EXTS (jobs.js needs this file, so not required from there).
+const VIDEO_EXTS = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp", "ogv"];
+// ZIP extraction limits (zip bombs).
+const ZIP_MAX_FILES = 5000;
+const ZIP_MAX_BYTES = 4 * 1024 * 1024 * 1024;
 
 // LaTeX engines (tex2pdf.sh). LaTeX runs twice; the (u)pLaTeX ones then run dvipdfmx.
 const TEX_ENGINES = {
@@ -212,11 +218,18 @@ function get_conversions(c) {
     "img-negate":    { label: "Negate colors",             exts: img_src_exts, group: false },
     "img-color":     { label: "Color convert",             exts: img_src_exts, group: false },
     "img-merge-pdf": { label: "Merge images into PDF",     exts: img_src_exts, group: true },
+    "img-gif":       { label: "Images → GIF animation",    exts: img_src_exts, group: true },
+    "img-mp4":       { label: "Images → MP4 video",        exts: img_src_exts, group: true },
+    "img-clean":     { label: "Remove metadata (EXIF, GPS)", exts: img_src_exts, group: false },
+    "pdf-jpg":       { label: "PDF → JPG (each page)",     exts: ["pdf"], group: false },
+    "zip-extract":   { label: "Extract ZIP",               exts: ["zip"], group: false },
+    // A job (jobs.js): runs in the background with a progress bar.
+    "video-h265":    { label: "Convert to MP4 (H.265)",    exts: VIDEO_EXTS, group: false, job: true },
   };
 }
 // Files produced by group conversions must not be fed back into them.
 function is_generated_name(name) {
-  return /^united_sorted_by_(name|sent)\.pdf$|\.compressed\.pdf$|^images_merged\.pdf$/.test(name);
+  return /^united_sorted_by_(name|sent)\.pdf$|\.compressed\.pdf$|^images_merged\.pdf$|^images_animation\.gif$|^images_video\.mp4$/.test(name);
 }
 // Active source files of an upload (same code) that a group conversion would use.
 function get_group_sources(code, tag, exts) {
@@ -401,6 +414,117 @@ async function run_conversion(c, conv_id, data) {
       outputs.push("images_merged.pdf");
       break;
     }
+    case "img-gif":
+    case "img-mp4": {
+      // The images of the upload, in upload order, as frames (3 per second) of one size.
+      let sources = get_group_sources(code, tag, get_conversions(c)[conv_id].exts);
+      if (sources.length < 2) {
+        return [false, "At least two images are needed."];
+      }
+      let gif = conv_id == "img-gif";
+      let size = gif ? "1024x768" : "1920x1080";
+      let temp = path.join(cwd, `.frames_${process.pid}_${Date.now()}`);
+      fs.mkdirSync(temp);
+      try {
+        for (let [i, s] of sources.entries()) {
+          let frame = path.join(temp, `${String(i).padStart(4, "0")}.png`);
+          await sh(c, `convert ${q(s.name + "[0]")} -auto-orient -resize ${size} -background black -gravity center -extent ${size} ${q(frame)}`, cwd);
+        }
+        let dst = gif ? "images_animation.gif" : "images_video.mp4";
+        let filter = gif
+          ? `-filter_complex ${q("[0:v] split [a][b];[a] palettegen [p];[b][p] paletteuse")}`
+          : "-c:v libx265 -pix_fmt yuv420p -r 30 -tag:v hvc1 -x265-params log-level=error";
+        await sh(c, `${q(path.join(TOOLS, "ffmpeg-sandbox"))} --rw ${q(temp)} -- -nostdin -hide_banner -loglevel error -y -framerate 3 -i %04d.png ${filter} out`
+          + (gif ? ".gif" : ".mp4"), cwd);
+        let made = path.join(temp, gif ? "out.gif" : "out.mp4");
+        if (is_file(made)) {
+          fs.renameSync(made, path.join(cwd, dst));
+        }
+        outputs.push(dst);
+      } finally {
+        fs.rmSync(temp, { recursive: true, force: true });
+      }
+      break;
+    }
+    case "img-clean": {
+      // tools/ffmpeg-image re-encodes only the picture (EXIF orientation applied):
+      // no EXIF, GPS, comments or ICC profile. PNG stays PNG (transparency).
+      let png = ext_of(src) == "png";
+      let temp = path.join(cwd, `.clean_${process.pid}_${Date.now()}`);
+      fs.mkdirSync(temp);
+      try {
+        await sh(c, `${q(path.join(TOOLS, "ffmpeg-image"))} --input-file ${q(path.join(cwd, src))}${png ? " --png" : ""}`, temp);
+        let made = fs.readdirSync(temp).filter(n => /\.(jpg|png)$/.test(n));
+        let dst = `${stem}.clean.${png ? "png" : "jpg"}`;
+        if (made.length > 0) {
+          fs.renameSync(path.join(temp, made[0]), path.join(cwd, dst));
+        }
+        outputs.push(dst);
+      } finally {
+        fs.rmSync(temp, { recursive: true, force: true });
+      }
+      break;
+    }
+    case "pdf-jpg": {
+      // One JPG per page (300 dpi): <name>-001.jpg, <name>-002.jpg, ...
+      let pattern = `${stem}-%03d.jpg`;
+      await sh(c, `convert -density 300 ${q_src} -background white -alpha remove -quality 92 -scene 1 ${q(pattern)}`, cwd);
+      let base = path.basename(stem);
+      let pages = fs.readdirSync(path.join(cwd, folder || ".")).filter(n => n.startsWith(`${base}-`) && /-\d{3,}\.jpg$/.test(n)).sort();
+      for (let n of pages) {
+        outputs.push(folder + n);
+      }
+      if (pages.length == 0) {
+        return [false, "No page was converted."];
+      }
+      break;
+    }
+    case "zip-extract": {
+      // Into a folder of this upload named after the ZIP: <name>/...
+      let { output: listing } = await run(`unzip -Z -t ${q_src}`, cwd);
+      let m = listing.match(/^(\d+) files?, (\d+) bytes uncompressed/m);
+      if (!m) {
+        c.conv_errors.push(listing.slice(-2000));
+        return [false, "This is not a ZIP file that can be read."];
+      }
+      if (parseInt(m[1], 10) > ZIP_MAX_FILES || parseInt(m[2], 10) > ZIP_MAX_BYTES) {
+        return [false, `The ZIP file is too large to extract here (${m[1]} files, ${format_mb(parseInt(m[2], 10))}).`];
+      }
+      let temp = path.join(cwd, `.unzip_${process.pid}_${Date.now()}`);
+      fs.mkdirSync(temp);
+      try {
+        // -: no absolute paths or ".." (unzip removes them); -o: no questions.
+        let r = await run(`unzip -o -q -d ${q(temp)} ${q_src}`, cwd);
+        if (r.status > 1) {
+          c.conv_errors.push(r.output.slice(-3000));
+          return [false, "Could not extract the ZIP file."];
+        }
+        // Regular files only (no links), with names cleaned as uploads' are.
+        let walk = (dir, rel) => {
+          for (let entry of fs.readdirSync(dir).sort()) {
+            let full = path.join(dir, entry);
+            let st = fs.lstatSync(full);
+            let name = rel ? `${rel}/${entry}` : entry;
+            if (st.isDirectory()) {
+              walk(full, name);
+            } else if (st.isFile() && !/(^|\/)(__MACOSX|\.DS_Store)(\/|$)/.test(name)) {
+              let clean = safe_rel_path(`${stem}/${name}`);
+              if (clean === "" || clean.split("/").length < 2) continue;
+              fs.mkdirSync(path.dirname(path.join(cwd, clean)), { recursive: true });
+              fs.renameSync(full, path.join(cwd, clean));
+              outputs.push(clean);
+            }
+          }
+        };
+        walk(temp, "");
+      } finally {
+        fs.rmSync(temp, { recursive: true, force: true });
+      }
+      if (outputs.length == 0) {
+        return [false, "The ZIP file has no files."];
+      }
+      break;
+    }
     default:
       return [false, "Unknown conversion."];
   }
@@ -415,6 +539,6 @@ async function run_conversion(c, conv_id, data) {
 }
 
 module.exports = {
-  TEX_ENGINES, TEX_ENGINE_DEFAULT, tex_engine_of, tex_compile, get_conversions, get_conversions_for,
+  VIDEO_EXTS, TEX_ENGINES, TEX_ENGINE_DEFAULT, tex_engine_of, tex_compile, get_conversions, get_conversions_for,
   register_output, upload_root_of, run_conversion, sh, is_file, is_dir, mtime, abs_storage,
 };

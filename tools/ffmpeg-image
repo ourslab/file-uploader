@@ -1,0 +1,192 @@
+#! /bin/bash
+# Downloads or converts images into JPEG (or PNG), re-encoding them so that
+# nothing of the original files but their pictures reaches the output: no
+# EXIF (GPS, camera, author), comments, ICC profile bytes or trailing data.
+# EXIF orientation is applied to the picture before it is dropped.
+#
+#   ffmpeg-image --input-file URL|FILE [--input-file ...] [options]
+#   ffmpeg-image --list [options] <FILE_OF_URLS
+#     --png                     lossless PNG (keeps transparency) instead of
+#                               4:4:4 JPEG at the highest quality
+#     --keep-icc                keep the ICC color profile (copied as it is;
+#                               without it wide-gamut pictures, such as
+#                               Display P3 photos, look a little duller)
+#     --cookie NAME=VALUE       send this cookie (repeat for more) to the sites
+#                               of the input URLs and their subdomains
+#                               (www.google.com -> .google.com), Secure for
+#                               https, without expiry
+#     --cookie NAME             the same, asking for the value (not echoed)
+#     --cookies FILE            send the cookies of FILE (a Netscape
+#                               cookies.txt) to the hosts they belong to; they
+#                               reach ffmpeg through a loopback redirect
+#                               (ffmpeg-loopback), never on a command line
+#     --referer URL  --pix-format FMT  --size WxH  --rotate 90|180|270
+#     --crop W:H:X:Y  --aspect R  --log-level LEVEL
+
+#
+# ffmpeg, which reads the untrusted data, runs in a sandbox (ffmpeg-sandbox):
+# it sees only the file it converts and an empty directory to write into;
+# what it writes is moved here only if it is a regular file. URLs reach it
+# through a loopback redirect (ffmpeg-loopback), so that neither they nor the
+# cookies appear on a command line.
+
+SCRIPT_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=ffmpeg-common
+source "${SCRIPT_DIR}/ffmpeg-common"
+
+LOG_LEVEL="warning"
+INPUT_FILES=()
+REFERER=""
+COOKIES=""
+COOKIE_PAIRS=()
+PIX_FORMAT=""
+ROTATE="0"
+SIZE=""
+CROP=""
+ASPECT=""
+PNG="FALSE"
+KEEP_ICC="FALSE"
+N13=$(LC_ALL=C tr -dc '1-9' </dev/urandom 2>/dev/null | head -c13)
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-level) need_argument "$@"; LOG_LEVEL="$2"; shift 2 ;;
+    --list)
+      while read -r INPUT_FILE; do
+        if [ -n "${INPUT_FILE}" ]; then
+          INPUT_FILES+=("${INPUT_FILE}")
+        fi
+      done
+      shift
+      ;;
+    --input-file) need_argument "$@"; INPUT_FILES+=("$2"); shift 2 ;;
+    --referer) need_argument "$@"; REFERER="$2"; shift 2 ;;
+    --cookies) need_argument "$@"; COOKIES="$2"; shift 2 ;;
+    --cookie) need_argument "$@"; COOKIE_PAIRS+=("$2"); shift 2 ;;
+    --pix-format) need_argument "$@"; PIX_FORMAT="$2"; shift 2 ;;
+    --rotate) need_argument "$@"; ROTATE="$2"; shift 2 ;;
+    --size) need_argument "$@"; SIZE="$2"; shift 2 ;;
+    --crop) need_argument "$@"; CROP="$2"; shift 2 ;;
+    --aspect) need_argument "$@"; ASPECT="$2"; shift 2 ;;
+    --png) PNG="TRUE"; shift ;;
+    --keep-icc) KEEP_ICC="TRUE"; shift ;;
+    *) echo "Undefined option: $1" >&2; exit 1 ;;
+  esac
+done
+case "${ROTATE}" in
+  0|90|180|270) ;;
+  *) echo "--rotate takes 90, 180 or 270" >&2; exit 1 ;;
+esac
+if [ -n "${REFERER}" ] && ! [[ "${REFERER}" =~ ^https?://[^[:space:][:cntrl:]]+$ ]]; then
+  echo "--referer takes an http(s) URL" >&2
+  exit 1
+fi
+
+if [ -n "${COOKIES}" ]; then
+  if [ ! -r "${COOKIES}" ]; then
+    echo "Cannot read the cookies file ${COOKIES}" >&2
+    exit 1
+  fi
+  COOKIES="$(readlink -f -- "${COOKIES}")"
+fi
+OUTPUT_DIR="$(pwd -P)"
+make_work_dir "${OUTPUT_DIR}"
+COOKIE_URLS=()
+for INPUT in "${INPUT_FILES[@]}"; do
+  is_url "${INPUT}" && COOKIE_URLS+=("${INPUT}")
+done
+prepare_cookies "${COOKIE_URLS[@]}"
+
+# Filters: drop the ICC profile, rotate, crop, then the output format.
+VF=""
+if [ "${KEEP_ICC}" = "FALSE" ]; then
+  VF="sidedata=mode=delete:type=ICC_PROFILE,"
+fi
+case "${ROTATE}" in
+  90) VF="${VF}transpose=1," ;;
+  180) VF="${VF}hflip,vflip," ;;
+  270) VF="${VF}transpose=2," ;;
+esac
+if [ -n "${CROP}" ]; then
+  VF="${VF}crop=${CROP},"
+fi
+if [ "${PNG}" = "TRUE" ]; then
+  EXTENSION="png"
+  VF="${VF%,}"
+  VF="${VF:-null}"
+  CODEC_OPT=(-c:v png)
+else
+  # Full-range 4:4:4 (no chroma subsampling) at the finest quantizer.
+  EXTENSION="jpg"
+  VF="${VF}format=yuv444p,scale=out_range=full"
+  CODEC_OPT=(-c:v mjpeg -qmin 1 -q:v 1 -color_range pc)
+fi
+
+STATUS=0
+for INDEX in "${!INPUT_FILES[@]}"; do
+  INPUT="${INPUT_FILES[${INDEX}]}"
+  OUTPUT="${OUTPUT_DIR}/${N13}$(printf "%03d" "${INDEX}").${EXTENSION}"
+  if [ -e "${OUTPUT}" ]; then
+    echo "${OUTPUT} exists already" >&2
+    STATUS=1
+    continue
+  fi
+  RUN_DIR="$(mktemp -d "${WORK_DIR}/run.XXXXXX")" || exit 1
+  SANDBOX_OPT=(--rw "${RUN_DIR}")
+  SHOWN=""
+  FFMPEG_OPT=(-nostdin -hide_banner -loglevel "${LOG_LEVEL}" -n)
+  FFMPEG_OPT+=(-err_detect ignore_err -fflags +discardcorrupt -max_pixels "${MAX_PIXELS}")
+  FFMPEG_OPT+=(-analyzeduration 50M -probesize 50M)
+  if is_url "${INPUT}"; then
+    SANDBOX_OPT+=(--net)
+    if ! start_loopback redirect "${INPUT}"; then
+      STATUS=1
+      continue
+    fi
+    SHOWN="  (${LOOPBACK_URL} -> ${INPUT})"
+    INPUT="${LOOPBACK_URL}"
+    FFMPEG_OPT+=(-protocol_whitelist http,https,tcp,tls,crypto -user_agent "${USER_AGENT}" -icy 0)
+    if [ -n "${REFERER}" ]; then
+      FFMPEG_OPT+=(-referer "${REFERER}")
+    fi
+  elif [[ "${INPUT}" =~ ^data: ]]; then
+    FFMPEG_OPT+=(-protocol_whitelist data)
+  elif [ -f "${INPUT}" ]; then
+    INPUT="$(readlink -f -- "${INPUT}")"
+    SANDBOX_OPT+=(--ro "${INPUT}")
+    FFMPEG_OPT+=(-protocol_whitelist file)
+  else
+    echo "Neither an http(s) or data: URL nor a file: ${INPUT}" >&2
+    STATUS=1
+    continue
+  fi
+  if [ -n "${PIX_FORMAT}" ]; then
+    FFMPEG_OPT+=(-pix_fmt "${PIX_FORMAT}")
+  fi
+  if [ -n "${SIZE}" ]; then
+    FFMPEG_OPT+=(-s "${SIZE}")
+  fi
+  FFMPEG_OPT+=(-i "${INPUT}")
+  # The first picture only: no metadata, chapters or other streams.
+  FFMPEG_OPT+=(-map 0:v:0 -frames:v 1 -update 1 -map_metadata -1 -map_chapters -1)
+  FFMPEG_OPT+=(-fflags +bitexact -flags:v +bitexact)
+  FFMPEG_OPT+=(-vf "${VF}" "${CODEC_OPT[@]}")
+  if [ -n "${ASPECT}" ]; then
+    FFMPEG_OPT+=(-aspect "${ASPECT}")
+  fi
+  FFMPEG_OPT+=(-f image2 "${RUN_DIR}/output.${EXTENSION}")
+
+  print_command ffmpeg-sandbox "${SANDBOX_OPT[@]}" -- "${FFMPEG_OPT[@]}"
+  [ -n "${SHOWN}" ] && echo "${SHOWN}"
+  "${SANDBOX}" "${SANDBOX_OPT[@]}" -- "${FFMPEG_OPT[@]}"
+  RESULT=$?
+  if [ "${RESULT}" -ne 0 ]; then
+    echo "ffmpeg failed (exit status ${RESULT})" >&2
+  fi
+  if [ "${RESULT}" -ne 0 ] || ! publish "${RUN_DIR}/output.${EXTENSION}" "${OUTPUT}"; then
+    STATUS=1
+  fi
+  stop_loopback
+  rm -rf -- "${RUN_DIR}"
+done
+exit "${STATUS}"

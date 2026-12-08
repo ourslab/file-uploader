@@ -34,6 +34,12 @@ const defaults = {
   timezone: "Asia/Tokyo",
   // Public URL of the site, for the links in e-mails (e.g. "https://files.example.com").
   app_base_url: "",
+  // Saving videos from a URL and converting videos (tools/ffmpeg-video): the folder of
+  // yt-dlp when it is not on the PATH, how many such jobs run at once (the others wait;
+  // H.265 encoding takes all the CPU), and how many one user may have waiting.
+  yt_dlp_dir: "",
+  max_jobs: 1,
+  max_jobs_per_user: 5,
   // Mail (SMTP; e.g. Resend: host "smtp.resend.com", user "resend", pass = API key).
   // Without a host, mails are written to the log instead of being sent.
   mail: { host: "", port: 587, secure: false, user: "", pass: "", from: "" },
@@ -80,11 +86,13 @@ function load() {
   if (env.SMTP_PASS !== undefined) config.mail.pass = env.SMTP_PASS;
   if (env.MAIL_FROM) config.mail.from = env.MAIL_FROM;
   if (env.APP_BASE_URL) config.app_base_url = env.APP_BASE_URL;
+  if (env.YT_DLP_DIR) config.yt_dlp_dir = env.YT_DLP_DIR;
   config.app_base_url = String(config.app_base_url || "").replace(/\/+$/, "");
   config.root = ROOT;
   config.db_path = path.resolve(ROOT, config.db_path);
   config.storage_dir = path.resolve(ROOT, config.storage_dir);
   config.slack_dir = path.resolve(ROOT, config.slack_dir);
+  config.yt_dlp_dir = config.yt_dlp_dir ? path.resolve(ROOT, config.yt_dlp_dir) : "";
   return config;
 }
 

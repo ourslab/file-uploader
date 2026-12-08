@@ -13,6 +13,7 @@ const { db, setting, set_setting, SETTINGS } = require("./db");
 const auth = require("./auth");
 const accounts = require("./accounts");
 const mail = require("./mail");
+const jobs = require("./jobs");
 const U = require("./util");
 const { h, safe_str, unsafe_str } = U;
 
@@ -450,6 +451,17 @@ function admin_page(req, res) {
   let base_state = config.app_base_url ? h(config.app_base_url)
     : (setting("domain_name") ? `${h(mail.base_url(req))} <span class="muted">(from domain_name; set APP_BASE_URL to be sure)</span>` : '<span class="badge warn">not set</span> links in mails use the address of each request: set APP_BASE_URL');
 
+  let job_rows = jobs.recent_jobs(20).map(j => `<tr>
+      <td class="num">${j.id}</td><td>${j.user_name ?? ""}</td><td>${h(j.kind)}</td>
+      <td class="mono msg">${h(j.title ? `${j.title} (${j.source})` : j.source)}</td>
+      <td>${j.status == "running" ? `<span class="badge admin">running ${Math.floor(j.progress * 100)}%</span>`
+        : j.status == "done" ? '<span class="badge ok">done</span>'
+        : j.status == "failed" ? `<span class="badge warn" title="${h(j.message)}">failed</span>`
+        : `<span class="badge">${h(j.status)}</span>`}</td>
+      <td class="mono">${h(j.started_at || j.created_at || "")}</td>
+      <td class="num">${j.elapsed ? `${Math.floor(j.elapsed / 60)}m${j.elapsed % 60}s` : ""}</td>
+    </tr>`).join("");
+
   res.set("Cache-Control", "no-store");
   res.type("html").send(layout("Admin - File uploader", `
     <header class="admin-top">
@@ -535,8 +547,15 @@ function admin_page(req, res) {
           <tr><th>Database</th><td class="mono">${h(config.db_path)} (${fmt_bytes(db_size)})</td></tr>
           <tr><th>Storage</th><td class="mono">${h(path.join(config.storage_dir, "files"))} (${stats.count} files, ${fmt_bytes(stats.total)})</td></tr>
           <tr><th>Files</th><td>${files_total} active, ${trash_total} in the trash</td></tr>
+          <tr><th>Video tools</th><td>${Object.entries(jobs.tool_status()).map(([k, ok]) => `<span class="badge ${ok ? "ok" : "warn"}">${k == "sandbox" ? "bwrap" : k.replace("_", "-")}</span>`).join(" ")}
+            <span class="muted">· ${config.max_jobs} job(s) at a time${config.yt_dlp_dir ? ` · yt-dlp in ${h(config.yt_dlp_dir)}` : ""}</span></td></tr>
           <tr><th>Node.js</th><td class="mono">${h(process.version)} · ${h(os.hostname())} · up ${Math.floor(process.uptime() / 3600)} h</td></tr>
         </tbody></table></div>
+        ${job_rows ? `<h3 style="margin:20px 0 8px">Recent jobs (save from URL, video conversion)</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th><th>User</th><th>Kind</th><th>Source</th><th>State</th><th>Started</th><th>Took</th></tr></thead>
+          <tbody>${job_rows}</tbody>
+        </table></div>` : ""}
         <div class="form-actions">
           ${simple ? "" : `<form class="inline-form" method="POST" action="/admin/test-mail">
             <label class="field"><span>Test mail to</span><input type="email" name="to" value="${h(me.email || "")}" required></label>

@@ -1,0 +1,108 @@
+#! /usr/bin/env python3
+"""Turns name=value pairs into Netscape cookies.txt lines for some URLs.
+
+    printf '%s\\n' name=value ... | ffmpeg-cookies URL...
+
+For each host of the URLs, every cookie of stdin is written for the domain
+one level above its public suffix (www.google.com -> .google.com,
+www.example.co.jp -> .example.co.jp), subdomains included, path /, without
+expiry; Secure if the URL is https. An IP address or a host that is itself a
+public suffix gets the cookies for exactly that host. The public suffixes
+come from the Public Suffix List (/usr/share/publicsuffix), or a short
+built-in list without it.
+
+The pairs come on stdin so that they appear on no command line.
+"""
+
+import ipaddress
+import sys
+import urllib.parse
+
+PUBLIC_SUFFIX_LIST = "/usr/share/publicsuffix/public_suffix_list.dat"
+FALLBACK_SUFFIXES = """
+co.jp ac.jp ne.jp or.jp go.jp ed.jp lg.jp gr.jp ad.jp
+co.uk org.uk ac.uk gov.uk com.au net.au org.au edu.au co.nz co.kr or.kr
+com.cn net.cn org.cn com.tw org.tw com.hk com.sg com.br co.in co.za
+""".split()
+
+
+def load_rules():
+    rules, exceptions, wildcards = set(), set(), set()
+    try:
+        with open(PUBLIC_SUFFIX_LIST, encoding="utf-8") as f:
+            for line in f:
+                rule = line.split()[0].lower() if line.split() else ""
+                if not rule or rule.startswith("//"):
+                    continue
+                if rule.startswith("!"):
+                    exceptions.add(rule[1:])
+                elif rule.startswith("*."):
+                    wildcards.add(rule[2:])
+                else:
+                    rules.add(rule)
+    except OSError:
+        rules.update(FALLBACK_SUFFIXES)
+    return rules, exceptions, wildcards
+
+
+def public_suffix_length(labels, rules, exceptions, wildcards):
+    """Number of labels of the public suffix of a host (at least 1)."""
+    length = 1
+    for i in range(len(labels)):
+        name = ".".join(labels[i:])
+        if name in exceptions:
+            return len(labels) - i - 1
+        if name in rules:
+            length = max(length, len(labels) - i)
+        if i > 0 and ".".join(labels[i:]) in wildcards:
+            length = max(length, len(labels) - i + 1)
+    return length
+
+
+def cookie_domain(host, rules, exceptions, wildcards):
+    """(domain, include subdomains) to write the cookies of host for."""
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return host, False
+    except ValueError:
+        pass
+    labels = host.rstrip(".").lower().split(".")
+    suffix = public_suffix_length(labels, rules, exceptions, wildcards)
+    if len(labels) <= suffix:
+        return host, False
+    return "." + ".".join(labels[-(suffix + 1):]), True
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit("usage: ffmpeg-cookies URL... <name=value lines")
+    pairs = []
+    for line in sys.stdin:
+        line = line.rstrip("\r\n")
+        if not line:
+            continue
+        name, separator, value = line.partition("=")
+        name = name.strip()
+        if not separator or not name or any(c in line for c in "\t;"):
+            sys.exit(f"ffmpeg-cookies: not a name=value cookie: {name or line[:20]}")
+        pairs.append((name, value.strip()))
+
+    rules, exceptions, wildcards = load_rules()
+    written = set()
+    for url in sys.argv[1:]:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            sys.exit(f"ffmpeg-cookies: not an http(s) URL: {url}")
+        domain, subdomains = cookie_domain(parts.hostname, rules, exceptions, wildcards)
+        secure = parts.scheme == "https"
+        for name, value in pairs:
+            key = (domain, secure, name)
+            if key in written:
+                continue
+            written.add(key)
+            print("\t".join([domain, "TRUE" if subdomains else "FALSE", "/",
+                             "TRUE" if secure else "FALSE", "0", name, value]))
+
+
+if __name__ == "__main__":
+    main()

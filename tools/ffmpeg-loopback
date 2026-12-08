@@ -1,0 +1,143 @@
+#! /usr/bin/env python3
+"""Hands ffmpeg a playlist or URL through a one-off loopback HTTP server.
+
+    ffmpeg-loopback --playlist FILE [--cookies COOKIES_TXT]
+    ffmpeg-loopback --redirect URL|- [--cookies COOKIES_TXT]
+
+Prints the URL to give ffmpeg, then serves until it is killed: the playlist
+FILE itself, or a redirect to URL (with -, read from the first line of stdin,
+so that it does not show on a command line). Either way the response carries the
+cookies of COOKIES_TXT (Netscape cookies.txt) as Set-Cookie headers.
+
+Why: ffmpeg sends -user_agent, -referer and cookies along to the segments of
+an HLS playlist only when it fetched the playlist over HTTP itself, not when
+it reads a local file; and cookies given to ffmpeg on its command line can be
+read by every user of the machine (ps). Taken from a Set-Cookie header,
+ffmpeg keeps them and sends each to the hosts its domain matches. (ffmpeg
+matches a domain as a plain suffix of the host, so a cookie of example.com
+would also go to a host such as badexample.com: such cookies are left out
+when a host of the playlist or the redirect is one of these. It also ignores
+Secure, so Secure cookies are left out when the URL or any URI of the
+playlist is plain http.)
+
+The server listens on 127.0.0.1 at a random port and answers only a random
+path, so that other users of the machine cannot fetch the cookies.
+"""
+
+import argparse
+import http.server
+import re
+import secrets
+import sys
+import time
+import urllib.parse
+
+
+def read_cookies(path):
+    """(Set-Cookie value, secure) of the unexpired cookies of a Netscape
+    cookies.txt."""
+    values = []
+    now = time.time()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.rstrip("\r\n")
+            if line.startswith("#HttpOnly_"):
+                line = line[len("#HttpOnly_"):]
+            elif not line.strip() or line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) != 7:
+                sys.exit(f"ffmpeg-loopback: {path}: not a Netscape cookies.txt line: {line[:60]}")
+            domain, _subdomains, cookie_path, secure, expires, name, value = fields
+            if expires.isdigit() and 0 < int(expires) < now:
+                continue
+            if any(c in name + value for c in ";\r\n"):
+                continue
+            values.append((f"{name}={value}; Domain={domain.lstrip('.').lower()}; Path={cookie_path or '/'}",
+                           secure.upper() == "TRUE", domain.lstrip(".").lower()))
+    return values
+
+
+def false_match(domain, host):
+    """True if ffmpeg would send a cookie of domain to host, but a browser
+    would not (badexample.com for example.com)."""
+    return host.endswith(domain) and host != domain and not host.endswith("." + domain)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--playlist")
+    source.add_argument("--redirect")
+    parser.add_argument("--cookies")
+    args = parser.parse_args()
+
+    if args.redirect == "-":
+        args.redirect = sys.stdin.readline().rstrip("\r\n")
+    if args.redirect is not None and (
+        not args.redirect.startswith(("http://", "https://"))
+        or any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in args.redirect)
+    ):
+        sys.exit("ffmpeg-loopback: --redirect takes an http(s) URL without spaces")
+    cookies = read_cookies(args.cookies) if args.cookies else []
+    playlist = None
+    if args.playlist:
+        with open(args.playlist, "rb") as f:
+            playlist = f.read()
+        plain_http = b"http://" in playlist
+        urls = re.findall(r"https?://[^\s\"]+", playlist.decode("ascii", "replace"))
+    else:
+        plain_http = args.redirect.startswith("http://")
+        urls = [args.redirect]
+    if plain_http and any(secure for _, secure, _ in cookies):
+        print("ffmpeg-loopback: plain http URLs: leaving out the Secure cookies", file=sys.stderr)
+        cookies = [c for c in cookies if not c[1]]
+    hosts = set()
+    for url in urls:
+        try:
+            hosts.add((urllib.parse.urlsplit(url).hostname or "").rstrip("."))
+        except ValueError:
+            pass
+    kept = []
+    for cookie in cookies:
+        wrong = sorted(h for h in hosts if false_match(cookie[2], h))
+        if wrong:
+            print(f"ffmpeg-loopback: leaving out a cookie of {cookie[2]}, which ffmpeg would also "
+                  f"send to {', '.join(wrong)}", file=sys.stderr)
+        else:
+            kept.append(cookie)
+    cookies = kept
+    secret_path = "/" + secrets.token_urlsafe(24) + ("/playlist.m3u8" if playlist is not None else "/media")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            if self.path != secret_path:
+                self.send_error(404)
+                return
+            if playlist is None:
+                self.send_response(302)
+                self.send_header("Location", args.redirect)
+                body = b""
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                body = playlist
+            for cookie, _secure, _domain in cookies:
+                self.send_header("Set-Cookie", cookie)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    print(f"http://127.0.0.1:{server.server_address[1]}{secret_path}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
