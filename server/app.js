@@ -91,6 +91,14 @@ function site(req, res, next) {
     }
     return res.status(401).type("text").send("Please sign in again (the session has ended). Reload the page.");
   }
+  // The startup administrator (random name, replaced at each start) is for the admin
+  // page only: nothing (files, tags, birthdays) is left under its name.
+  if (req.auth.user && req.auth.user.startup_admin && !open) {
+    if (req.method == "GET") {
+      return res.redirect(302, "/admin/");
+    }
+    return res.status(403).type("text").send("The startup administrator can only use the admin page.");
+  }
   next();
 }
 
@@ -208,28 +216,19 @@ app.use((err, req, res, next) => {
   res.status(500).type("text").send(`Internal server error: ${err.message}`);
 });
 
-// ---- first start: an administrator ----
-function ensure_admin() {
-  if (db.prepare("SELECT id FROM Users WHERE is_admin = 1 AND password_hash IS NOT NULL").get()) {
-    return;
-  }
-  let name = "admin";
-  for (let i = 2; auth.user_by_name(name); i++) {
-    name = `admin${i}`;
-  }
-  let password = crypto.randomBytes(9).toString("base64url");
-  db.prepare("INSERT INTO Users (name, password_hash, is_admin, created_at) VALUES (?, ?, 1, datetime('now', 'localtime'))").run(name, auth.hash_password(password));
+// ---- at every start: an administrator with a random name and password ----
+function startup_admin() {
+  let { name, password } = require("./accounts").create_startup_admin();
   console.log("============================================================");
-  console.log(" No administrator yet; one was created:");
+  console.log(" Administrator for this run of the server (replaced at the next start):");
   console.log(`   user name: ${name}`);
   console.log(`   password:  ${password}`);
-  console.log(" Sign in at /login, then set your e-mail address and a new password");
-  console.log(" on the admin page (/admin/).");
+  console.log(" Sign in at /login to use the admin page (/admin/).");
   console.log("============================================================");
 }
 
 if (require.main === module) {
-  ensure_admin();
+  startup_admin();
   const accounts = require("./accounts");
   accounts.purge_tokens();
   setInterval(() => accounts.purge_tokens(), 24 * 3600 * 1000).unref();

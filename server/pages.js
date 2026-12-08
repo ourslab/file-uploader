@@ -316,7 +316,9 @@ function admin_page(req, res) {
   if (req.query.error) note = flash(req.query.error);
   let mode = setting("auth_mode");
   let me = auth.user_by_id(a.user_id);
-  if (!me.email) {
+  if (me.startup_admin) {
+    note += flash("このアカウント（起動時の管理者）はサーバを再起動すると消えます。普段使う管理者は Users で作成するか、既存のユーザに管理者権限を付けてください。", "ok");
+  } else if (!me.email) {
     note += flash("あなたのアカウントにメールアドレスがありません。申請の通知とパスワードの再設定に使うので、Users の Email から登録してください。");
   }
 
@@ -363,11 +365,26 @@ function admin_page(req, res) {
       (SELECT COUNT(*) FROM SentFiles f WHERE f.tag = u.name AND f.stt = 1) AS files
     FROM Users u ORDER BY u.name COLLATE NOCASE`).all();
   let without_pw = users.filter(u => !u.password_hash).length;
-  let without_email = users.filter(u => !u.email).length;
+  let without_email = users.filter(u => !u.email && !u.startup_admin).length;
   let user_rows = users.map(u => {
     let mine = u.id == a.user_id;
     let name_js = h(JSON.stringify(unsafe_str(u.name)));
     let email_js = h(JSON.stringify(u.email || ""));
+    if (u.startup_admin) {
+      return `<tr>
+      <td class="num">${u.id}</td>
+      <td>${u.name}${mine ? ' <span class="badge">you</span>' : ""}</td>
+      <td class="muted">-</td>
+      <td><span class="badge admin">admin</span> <span class="badge">startup (until restart)</span></td>
+      <td class="num">-</td>
+      <td class="num">${u.browsers}</td>
+      <td class="mono">${h(u.last_login || "")}</td>
+      <td><div class="actions">
+        <form method="POST" action="/admin/users/${u.id}/signout" onsubmit="return confirm('Sign out every browser of this user?')"><button class="btn btn-small">Sign out</button></form>
+        ${mine ? "" : `<form method="POST" action="/admin/users/${u.id}/delete" onsubmit="return confirm('Delete the startup administrator ' + ${name_js} + '?')"><button class="btn btn-small btn-danger">Delete</button></form>`}
+      </div></td>
+    </tr>`;
+    }
     return `<tr>
       <td class="num">${u.id}</td>
       <td><a href="/file-uploader/?tag=${h(encodeURIComponent(unsafe_str(u.name)))}" target="_blank">${u.name}</a>${mine ? ' <span class="badge">you</span>' : ""}</td>
@@ -618,8 +635,19 @@ function user_or_fail(req) {
   }
   return u;
 }
-function set_password(req, res) {
+// The startup administrator is replaced at the next start: no e-mail, password, name or
+// rights to change.
+function editable_user_or_fail(req) {
   let u = user_or_fail(req);
+  if (u.startup_admin) {
+    let e = new Error("The startup administrator cannot be changed (it is replaced at the next server start).");
+    e.status = 400;
+    throw e;
+  }
+  return u;
+}
+function set_password(req, res) {
+  let u = editable_user_or_fail(req);
   let pw = String(req.body.password || "");
   if (!pw && u.id == req.auth.user_id) {
     return back(res, "You cannot remove your own password.", true);
@@ -635,7 +663,7 @@ function set_password(req, res) {
   back(res, pw ? `Password of ${unsafe_str(u.name)} set.` : `Password of ${unsafe_str(u.name)} removed.`, false, "users");
 }
 async function reset_mail(req, res) {
-  let u = user_or_fail(req);
+  let u = editable_user_or_fail(req);
   if (!u.email) {
     return back(res, `${unsafe_str(u.name)} has no e-mail address.`, true, "users");
   }
@@ -648,12 +676,12 @@ async function reset_mail(req, res) {
   }
 }
 function set_email(req, res) {
-  let u = user_or_fail(req);
+  let u = editable_user_or_fail(req);
   let email = accounts.set_email(u.id, req.body.email);
   back(res, `Email of ${unsafe_str(u.name)}: ${email}`, false, "users");
 }
 function set_admin(req, res) {
-  let u = user_or_fail(req);
+  let u = editable_user_or_fail(req);
   if (u.id == req.auth.user_id) return back(res, "You cannot change your own admin rights.", true);
   let value = req.body.value == "1" ? 1 : 0;
   if (value && !u.password_hash) {
@@ -682,7 +710,7 @@ function delete_user(req, res) {
 }
 // Rename a user: their tag (files/<name>/ and the records) and birthday move along.
 function rename_user(req, res) {
-  let u = user_or_fail(req);
+  let u = editable_user_or_fail(req);
   let name = accounts.check_new_name(req.body.name);
   if (db.prepare("SELECT id FROM SentFiles WHERE tag = ? LIMIT 1").get(name)) {
     return back(res, `There are already files with the tag ${unsafe_str(name)}; choose another name.`, true);

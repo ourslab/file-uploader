@@ -2,6 +2,9 @@
 // administrators, e-mail addresses and the one-time password links sent by mail.
 "use strict";
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const config = require("./config");
 const { db } = require("./db");
 const auth = require("./auth");
 const U = require("./util");
@@ -124,6 +127,49 @@ function set_password(user, password, keep_token_hash = null) {
   db.prepare("DELETE FROM PasswordTokens WHERE user_id = ?").run(user.id);
 }
 
+// ---- the startup administrator ----
+// At every server start: an administrator with a random user name and password, printed
+// to the log (pm2 logs) only. The one of the previous start is removed first (its
+// browsers too). The name is used by nobody: no user, pending application, tag, birthday
+// or folder under files/ has it.
+function name_in_use(name) {
+  return !!(auth.user_by_name(name)
+    || db.prepare("SELECT id FROM Applications WHERE name = ? AND status = 'pending'").get(name)
+    || db.prepare("SELECT id FROM SentFiles WHERE tag = ? LIMIT 1").get(name)
+    || db.prepare("SELECT id FROM Birthday WHERE user_name = ? LIMIT 1").get(name)
+    || fs.existsSync(path.join(config.storage_dir, "files", name)));
+}
+function random_name() {
+  const letters = "abcdefghijkmnpqrstuvwxyz";
+  const chars = letters + "23456789";
+  let pick = set => set[crypto.randomInt(set.length)];
+  let name = pick(letters);
+  for (let i = 0; i < 11; i++) name += pick(chars);
+  return name;
+}
+function remove_user_rows(id) {
+  db.prepare("DELETE FROM UserTokens WHERE user_id = ?").run(id);
+  db.prepare("DELETE FROM PasswordTokens WHERE user_id = ?").run(id);
+  db.prepare("DELETE FROM IP WHERE user_id = ?").run(id);
+  db.prepare("DELETE FROM Users WHERE id = ?").run(id);
+}
+function create_startup_admin() {
+  return db.transaction(() => {
+    for (let old of db.prepare("SELECT id, name FROM Users WHERE startup_admin = 1").all()) {
+      db.prepare("DELETE FROM Birthday WHERE user_name = ?").run(old.name);
+      remove_user_rows(old.id);
+    }
+    let name;
+    do {
+      name = random_name();
+    } while (name_in_use(name));
+    let password = crypto.randomBytes(15).toString("base64url");
+    db.prepare("INSERT INTO Users (name, password_hash, is_admin, startup_admin, created_at) VALUES (?, ?, 1, 1, datetime('now', 'localtime'))")
+      .run(name, auth.hash_password(password));
+    return { name, password };
+  })();
+}
+
 // ---- one-time links ----
 function hash_token(token) {
   return crypto.createHash("sha256").update(String(token)).digest("hex");
@@ -165,5 +211,5 @@ function purge_tokens() {
 module.exports = {
   MIN_PASSWORD, normalize_email, valid_email, user_by_email, check_new_name, check_email, check_password,
   submit_application, pending_applications, recent_applications, approve_application, reject_application,
-  create_user, set_email, set_password, create_token, token_recently_sent, find_token, use_token, purge_tokens,
+  create_user, create_startup_admin, set_email, set_password, create_token, token_recently_sent, find_token, use_token, purge_tokens,
 };

@@ -81,6 +81,9 @@ ensure_column("Users", "created_at", "TEXT DEFAULT NULL");
 ensure_column("Users", "last_login", "TEXT DEFAULT NULL");
 // Required for new accounts (applications, admin); used for password resets.
 ensure_column("Users", "email", "TEXT DEFAULT NULL");
+// 1 for the administrator made with a random name and password at each server start
+// (shown in the log): replaced at the next start.
+ensure_column("Users", "startup_admin", "INTEGER NOT NULL DEFAULT 0");
 // 1 when the browser signed in with a password (needed for admin rights, and for
 // anything in the "password" authentication mode).
 ensure_column("UserTokens", "authenticated", "INTEGER NOT NULL DEFAULT 0");

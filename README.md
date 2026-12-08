@@ -17,12 +17,26 @@ cp config.example.json config.json   # 必要なら編集（ポート、保存�
 cp .env.example .env                 # メール（Resend）とサイトの URL
 pm2 start ecosystem.config.js
 pm2 save && pm2 startup              # OS 起動時に自動起動
-pm2 logs file-uploader               # 初回起動時の管理者パスワードがここに出ます
+pm2 logs file-uploader               # 起動時の管理者のユーザ名とパスワードがここに出ます
 ```
 
-初回起動時、管理者がいなければ `admin` ユーザが作られ、パスワードがログに表示されます。
-`/login` でログインし、管理者ページ `/admin/` で自分のメールアドレスを登録し、パスワードを変更してください
-（メールアドレスはアカウント申請の通知とパスワードの再設定に使います）。
+### 起動時の管理者
+
+サーバは起動するたびに、ランダムなユーザ名とパスワードの管理者アカウントを作り、ログ（`pm2 logs file-uploader`）にだけ表示します。
+
+```
+ Administrator for this run of the server (replaced at the next start):
+   user name: k7mqx2hfa9tp
+   password:  ...
+```
+
+- ユーザ名は既存のユーザ・申請中の名前・タグ・誕生日・`files/` のフォルダのどれとも重ならないものが選ばれます。
+- 次に起動すると、前回の起動時の管理者（とそのブラウザのログイン）は削除され、新しいものに置き換わります。
+- このアカウントは管理者ページ（`/admin/`）専用です（ファイルのアップロードなどはできず、メールアドレス・パスワード・名前も変更できません）。
+- 管理者ページに入れなくなったら、`pm2 restart file-uploader` してログを見れば入れます。
+
+初回はこのアカウントで `/login` からログインし、管理者ページの **Users** で自分のアカウント（メールアドレス必須）を作って
+**Make admin** で管理者にしてください。メールアドレスはアカウント申請の通知とパスワードの再設定に使います。
 
 ### config.json
 
@@ -99,11 +113,11 @@ phpMyAdmin の代わりです。
 - **Browsers**: ブラウザ（Cookie）と IP アドレスの対応の確認・削除
 - **System**: メール設定の確認とテスト送信、データベースのバックアップのダウンロード
 
-管理者ページに入れなくなったときはコマンドラインで操作できます。
+管理者ページには、サーバを再起動してログに出る起動時の管理者でいつでも入れます。コマンドラインでも操作できます。
 
 ```sh
 npm run admin -- list-users
-npm run admin -- set-password admin            # パスワードを再発行
+npm run admin -- set-password <name>           # パスワードを再発行
 npm run admin -- make-admin <name>
 npm run admin -- set-email <name> <email>
 npm run admin -- create-user <name> <email> [password] [--admin]
@@ -124,8 +138,8 @@ npm run admin -- get                           # 設定の一覧
    Slack の添付ファイルも同様に `slack_dir` を合わせます。
 4. 引き継いだ設定（`https_only`, `domain_only`, `domain_name`, `ip_only`）を確認します。
    Node を HTTP で直接公開する場合は `https_only` を 0 にしないとリダイレクトがループします。
-5. 旧版の管理者は Basic 認証でした。初回起動で作られる `admin` でログインし、
-   必要なユーザに管理者権限とパスワードを付けてください。
+5. 旧版の管理者は Basic 認証（ユーザ名とパスワードの MD5 の照合）でしたが、廃止しました。
+   ログに出る起動時の管理者でログインし、必要なユーザにパスワードと管理者権限を付けてください。
 
 Slack アーカイブのデータ（`SlackArchivedData`, `SlackUsers`）を書き込む外部ツールは MySQL に書いているので、
 SQLite に書くよう変更するか、`import-mysql` を定期的に実行してください。

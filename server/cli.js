@@ -43,7 +43,7 @@ args = args.filter(a => !a.startsWith("--"));
 switch (cmd) {
   case "list-users":
     for (let u of db.prepare("SELECT * FROM Users ORDER BY name").all()) {
-      console.log(`${String(u.id).padStart(4)}  ${unsafe_str(u.name).padEnd(24)} ${u.is_admin ? "admin " : "      "}${u.password_hash ? "password" : "-"}`);
+      console.log(`${String(u.id).padStart(4)}  ${unsafe_str(u.name).padEnd(24)} ${u.is_admin ? "admin " : "      "}${u.password_hash ? "password" : "-"}${u.startup_admin ? "  (startup admin)" : ""}`);
     }
     break;
   case "create-user": {
