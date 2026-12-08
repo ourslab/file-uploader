@@ -9,8 +9,8 @@ let notice_event = null;
 let notice_hidden = null;
 let busy_count = 0;
 let embed_mode = false;
-let upload_max_files = 20;   // PHP max_file_uploads, set by the server
-let upload_max_bytes = 0;    // PHP post_max_size in bytes (0: unlimited), set by the server
+let upload_max_files = 20;   // files per upload request, set by the server
+let upload_max_bytes = 0;    // bytes per upload request (0: unlimited), set by the server
 function add_info(str, cls) {
   if (embed_mode) {
     // The embedded upload button is too small to show messages; only warnings matter.
@@ -501,7 +501,7 @@ function file_send(e=null) {
 function is_junk_path(path) {
   return path.split("/").some(p => /^(\.DS_Store|Thumbs\.db|desktop\.ini|__MACOSX)$/i.test(p) || /^\._/.test(p));
 }
-// Split an upload into requests that stay under PHP's max_file_uploads and post_max_size.
+// Split an upload into requests that stay under the server's limits per request.
 function upload_batches(items) {
   let limit_bytes = upload_max_bytes > 0 ? upload_max_bytes * 0.9 : Infinity;
   let limit_files = Math.max(1, upload_max_files);
@@ -1151,13 +1151,11 @@ function change_user_name() {
   open_profile();
 }
 function login() {
-  document.body.appendChild(user_form = create_form());
-  user_form.appendChild(create_form_input("login", ""));
-  return user_form.submit();
+  location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
 }
 function logout() {
   document.body.appendChild(user_form = create_form());
-  user_form.appendChild(create_form_input("logout", ""));
+  user_form.action = "/logout";
   return user_form.submit();
 }
 function print_img(img_url) {
@@ -1194,8 +1192,8 @@ function print_img(img_url) {
   }
 }
 // ---- Profile dialog: user name, birthday and favorite ----
-// profile (set by the server): { name, unset, birthday: "yyyy-mm-dd" or "", favorite, names }
-let profile = { name: "", unset: true, birthday: "", favorite: "", names: [] };
+// profile (set by the server): { name, unset, birthday: "yyyy-mm-dd" or "", favorite, names, locked }
+let profile = { name: "", unset: true, birthday: "", favorite: "", names: [], locked: false };
 function decode_html(s) {
   let t = document.createElement("textarea");
   t.innerHTML = s || "";
@@ -1232,7 +1230,7 @@ function open_profile(opts={}) {
     lead = "このブラウザで使う名前を教えてください。名前はアップロードしたファイルのタグにもなります。";
   } else if (mode == "profile") {
     title = "プロフィール";
-    lead = "名前を変えると、このブラウザだけが新しい名前に切り替わります。ほかのブラウザはそのままです。";
+    lead = profile.locked ? "誕生日と好きなものを編集します。名前は管理者が変更できます。" : "名前を変えると、このブラウザだけが新しい名前に切り替わります。ほかのブラウザはそのままです。";
   } else if (name) {
     title = `${name} さんの誕生日`;
     lead = "誕生日と好きなものを編集します。";
@@ -1285,11 +1283,12 @@ function open_profile(opts={}) {
   f.name.value = name;
   f.birthday.value = birthday;
   f.favorite.value = favorite;
-  if (mode == "birthday" && name) {
+  // Password login mode: the name is the account's (renamed on the admin page).
+  if ((mode == "birthday" && name) || (mode == "profile" && profile.locked)) {
     f.name.readOnly = true;
     dialog.querySelector(".profile-label em").remove();
   }
-  if (mode == "birthday") {
+  if (mode == "birthday" || profile.locked) {
     dialog.querySelector(".profile-hint").remove();
     f.name.removeAttribute("list");
   }

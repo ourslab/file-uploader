@@ -1,9 +1,10 @@
 *.mp3
 *.wav
 default-background*.*
-devel/database.php
-file-uploader/file-uploader-tricks.php
 file-uploader/files/
 file-uploader/SentFiles/
-phpmyadmin/
+file-uploader/.upload-tmp/
 slack-archiver/files/
+node_modules/
+data/
+config.json

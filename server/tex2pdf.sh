@@ -17,7 +17,7 @@ out="$stem.out.txt"
 pass1="$stem.pass1.txt"
 opts="-interaction=nonstopmode"
 
-# PHP often runs with a minimal PATH; add TeX Live (newest year first).
+# The server may run with a minimal PATH; add TeX Live (newest year first).
 for d in /usr/local/texlive/*/bin/*; do
   [ -d "$d" ] && PATH="$d:$PATH"
 done

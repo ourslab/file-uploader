@@ -1,0 +1,24 @@
+{
+  "name": "file-uploader",
+  "version": "2.0.0",
+  "description": "File sharing web page (Node.js + SQLite)",
+  "private": true,
+  "main": "server/app.js",
+  "scripts": {
+    "start": "node server/app.js",
+    "admin": "node server/cli.js",
+    "import-mysql": "node scripts/import-mysql.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.0.0",
+    "express": "^5.1.0",
+    "multer": "^2.0.0"
+  },
+  "optionalDependencies": {
+    "mysql2": "^3.11.0"
+  },
+  "license": "MIT"
+}

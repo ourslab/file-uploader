@@ -1,0 +1,13 @@
+{
+  "host": "0.0.0.0",
+  "port": 3000,
+  "db_path": "data/file-uploader.sqlite3",
+  "storage_dir": "file-uploader",
+  "slack_dir": "slack-archiver",
+  "trust_proxy": false,
+  "tls": null,
+  "http_redirect_port": null,
+  "max_upload_files": 100,
+  "max_upload_bytes": 1073741824,
+  "timezone": "Asia/Tokyo"
+}

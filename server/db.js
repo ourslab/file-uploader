@@ -1,0 +1,127 @@
+// SQLite database (better-sqlite3, synchronous). The tables are those of the PHP/MySQL
+// version (mysql-init.sql), so its data can be imported as is (scripts/import-mysql.js).
+// Text values are stored HTML-escaped (util.safe_str), as before.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const Database = require("better-sqlite3");
+const config = require("./config");
+
+fs.mkdirSync(path.dirname(config.db_path), { recursive: true });
+const db = new Database(config.db_path);
+db.pragma("journal_mode = WAL");
+db.pragma("busy_timeout = 5000");
+db.pragma("foreign_keys = OFF");
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS ArchivedData (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user TEXT, channel TEXT, text TEXT, name TEXT, data TEXT, date TEXT, time TEXT
+);
+CREATE TABLE IF NOT EXISTS Backgrounds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER, url TEXT, note TEXT
+);
+CREATE TABLE IF NOT EXISTS Birthday (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_name TEXT, year INTEGER, month INTEGER, day INTEGER, favorite TEXT
+);
+CREATE TABLE IF NOT EXISTS IP (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  addr TEXT, user_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS Links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT, url TEXT
+);
+CREATE TABLE IF NOT EXISTS SentFiles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT, path TEXT, code TEXT, tag TEXT, stt INTEGER, hidden_at TEXT DEFAULT NULL
+);
+CREATE INDEX IF NOT EXISTS SentFiles_code ON SentFiles(code);
+CREATE INDEX IF NOT EXISTS SentFiles_tag ON SentFiles(tag, stt);
+CREATE INDEX IF NOT EXISTS SentFiles_path ON SentFiles(path);
+CREATE TABLE IF NOT EXISTS ServerConfig (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT UNIQUE, value TEXT
+);
+CREATE TABLE IF NOT EXISTS SlackUsers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT, user_name TEXT, icon_url TEXT
+);
+CREATE TABLE IF NOT EXISTS SlackArchivedData (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user TEXT, channel TEXT, text TEXT, name TEXT, data TEXT,
+  date TEXT, time TEXT, thread_ts TEXT
+);
+CREATE TABLE IF NOT EXISTS Users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT
+);
+CREATE TABLE IF NOT EXISTS UserTokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_id INTEGER NOT NULL,
+  created_at TEXT DEFAULT (datetime('now', 'localtime')),
+  last_used TEXT DEFAULT (datetime('now', 'localtime')),
+  last_ip TEXT
+);
+`);
+
+// Columns added by the Node.js version.
+function ensure_column(table, column, decl) {
+  let cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  if (!cols.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+  }
+}
+ensure_column("Users", "password_hash", "TEXT DEFAULT NULL");
+ensure_column("Users", "is_admin", "INTEGER NOT NULL DEFAULT 0");
+ensure_column("Users", "created_at", "TEXT DEFAULT NULL");
+ensure_column("Users", "last_login", "TEXT DEFAULT NULL");
+// 1 when the browser signed in with a password (needed for admin rights, and for
+// anything in the "password" authentication mode).
+ensure_column("UserTokens", "authenticated", "INTEGER NOT NULL DEFAULT 0");
+ensure_column("SentFiles", "hidden_at", "TEXT DEFAULT NULL");
+
+// Run-time settings (admin page). name -> [default, description, type]
+const SETTINGS = {
+  auth_mode: ["ip", "How users are identified: \"ip\" = by IP address + browser token (anyone can pick a name), \"password\" = user name and password login", "select:ip,password"],
+  allow_signup: ["0", "Password mode: anyone may create an account on the login page", "bool"],
+  public_mode: ["0", "Public mode: everybody sees the public background and nobody is asked for a name", "bool"],
+  debug: ["0", "Maintenance mode: only administrators can use the site", "bool"],
+  https_only: ["0", "Redirect HTTP to HTTPS", "bool"],
+  domain_name: ["", "Domain name of the site", "text"],
+  domain_only: ["0", "Redirect any other host name to the domain name", "bool"],
+  ip_address: ["", "IP address of the site", "text"],
+  ip_only: ["0", "Redirect any other host name to the IP address", "bool"],
+  default_background_public: ["/public-background.webp", "Background image of the public mode", "text"],
+  files_per_page: ["25", "Files per page", "int"],
+  image_extensions: ["png:jpg:jpeg:tif:jfif:heic:bmp:webp:eps:gif", "Image extensions (separated by :)", "text"],
+  reload_time: ["10000", "Reload interval of the file list in ms (0: off)", "int"],
+  trash_retention_days: ["7", "Days a file stays in the trash", "int"],
+  image_size_limit_mb: ["10", "Size limit of the image \"Compress\" conversion in MB", "number"],
+};
+const insert_setting = db.prepare("INSERT OR IGNORE INTO ServerConfig (name, value) VALUES (?, ?)");
+for (let [name, [value]] of Object.entries(SETTINGS)) {
+  insert_setting.run(name, value);
+}
+
+function setting(name) {
+  let row = db.prepare("SELECT value FROM ServerConfig WHERE name = ?").get(name);
+  if (row && row.value !== null) {
+    return String(row.value);
+  }
+  return SETTINGS[name] ? SETTINGS[name][0] : "";
+}
+function setting_int(name) {
+  return parseInt(setting(name), 10) || 0;
+}
+function set_setting(name, value) {
+  let r = db.prepare("UPDATE ServerConfig SET value = ? WHERE name = ?").run(String(value), name);
+  if (r.changes == 0) {
+    db.prepare("INSERT INTO ServerConfig (name, value) VALUES (?, ?)").run(name, String(value));
+  }
+}
+
+module.exports = { db, setting, setting_int, set_setting, SETTINGS };

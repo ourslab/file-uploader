@@ -1,5 +1,5 @@
 // LaTeX editor: one window with files | editor | PDF / log.
-// Talks to latex-editor.php (?api=state|save|compile|store); the PDF pane is pdf-pane.mjs.
+// Talks to the server (server/editor.js) (?api=state|save|compile|store); the PDF pane is pdf-pane.mjs.
 //
 // Saving: every edit goes to a localStorage draft right away. Nothing is sent while
 // typing; after IDLE_MS without input the file is saved on the server and compiled
