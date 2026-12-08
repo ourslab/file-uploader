@@ -2032,3 +2032,39 @@ body.moving-files .drop-tag {
   border-color: transparent;
   color: rgb(255 255 255 / 0.6);
 }
+
+/* ---------- Rename ---------- */
+.btn-icon {
+  justify-content: center;
+  width: 30px;
+  padding: 0;
+}
+.btn-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rename-input {
+  font-family: var(--mono);
+}
+.rename-conflict {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid rgb(209 52 59 / 0.35);
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.rename-conflict[hidden] {
+  display: none;
+}
+.btn-primary.is-danger {
+  background: var(--danger);
+  border-color: var(--danger);
+}

@@ -2210,6 +2210,109 @@ function open_job_dialog(opts = {}, button = null) {
     first.focus();
   });
 }
+// Rename a file (in its folder). When the name is taken in the upload (in the trash
+// too), the dialog says so and asks again: overwriting deletes that file.
+function open_rename_dialog(id, name, button = null) {
+  close_job_dialog();
+  let dialog = document.createElement("div");
+  dialog.id = "job-dialog";
+  dialog.innerHTML = `
+    <form class="profile-card job-card" novalidate>
+      <div class="profile-hero job-hero">
+        <div class="job-hero-icon" aria-hidden="true">✎</div>
+        <div>
+          <h2 class="profile-title">名前を変更</h2>
+          <p class="profile-lead">フォルダはそのままで、ファイル名だけを変えます。空白は「_」になります。</p>
+        </div>
+      </div>
+      <p class="job-file"></p>
+      <label class="profile-field">
+        <span class="profile-label">新しい名前</span>
+        <input name="name" class="rename-input" autocomplete="off" spellcheck="false" required>
+      </label>
+      <p class="rename-conflict" role="alert" hidden></p>
+      <p class="profile-error" role="alert"></p>
+      <div class="profile-actions">
+        <button type="button" class="btn job-cancel">やめる</button>
+        <button type="submit" class="btn btn-primary">変更する</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dialog);
+  let form = dialog.querySelector("form");
+  let input = form.elements.name;
+  let submit = form.querySelector("button[type=submit]");
+  let conflict = dialog.querySelector(".rename-conflict");
+  let error = dialog.querySelector(".profile-error");
+  let overwrite = false;
+  dialog.querySelector(".job-file").textContent = name;
+  input.value = name;
+  let reset = () => {
+    overwrite = false;
+    conflict.hidden = true;
+    submit.textContent = "変更する";
+    submit.classList.remove("is-danger");
+  };
+  input.addEventListener("input", () => {
+    reset();
+    error.textContent = "";
+  });
+  dialog.querySelector(".job-cancel").onclick = close_job_dialog;
+  dialog.addEventListener("mousedown", e => { if (e.target == dialog) close_job_dialog(); });
+  dialog.addEventListener("keydown", e => { if (e.key == "Escape") close_job_dialog(); });
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    let value = input.value.trim();
+    if (value === "" || /[\/\\]/.test(value)) {
+      error.textContent = value === "" ? "名前を入力してください。" : "名前に / や \\ は使えません。";
+      input.focus();
+      return;
+    }
+    if (value === name) {
+      close_job_dialog();
+      return;
+    }
+    let data = new FormData();
+    data.append("id", id);
+    data.append("name", value);
+    if (overwrite) data.append("overwrite", "1");
+    submit.disabled = true;
+    error.textContent = "";
+    fetch("/file-uploader/rename?api=1", { method: "POST", body: data, credentials: "same-origin" })
+    .then(r => r.json().catch(() => ({ error: `Server error (${r.status})` })))
+    .then(res => {
+      submit.disabled = false;
+      if (res.conflict) {
+        overwrite = true;
+        conflict.innerHTML = `「${h_text(res.conflict.name)}」${res.conflict.trashed ? "はゴミ箱に" : "は"}すでにあります。`
+          + `<br>上書きすると、今ある「${h_text(res.conflict.name)}」は削除され、元に戻せません。`;
+        conflict.hidden = false;
+        submit.textContent = "上書きする";
+        submit.classList.add("is-danger");
+        submit.focus();
+        return;
+      }
+      if (res.error) {
+        error.textContent = res.error;
+        return;
+      }
+      close_job_dialog();
+      let li = add_info(`名前を変更しました: ${h_text(res.file.name)}${res.replaced ? "（同じ名前のファイルを上書き）" : ""}`, "msg");
+      if (li) li.classList.add("system-msg");
+      ajax_reload();
+    })
+    .catch(err => {
+      submit.disabled = false;
+      error.textContent = "送信できませんでした: " + err;
+    });
+  });
+  requestAnimationFrame(() => {
+    dialog.classList.add("is-visible");
+    input.focus();
+    // Select the name without the extension, as file managers do.
+    let dot = name.lastIndexOf(".");
+    input.setSelectionRange(0, dot > 0 ? dot : name.length);
+  });
+}
 function close_job_dialog() {
   let dialog = document.getElementById("job-dialog");
   if (dialog) dialog.remove();

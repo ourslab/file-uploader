@@ -551,6 +551,67 @@ function process_files_move(c) {
   if (conflicts.length > 0) c.warn.push(`Not moved, a file with the same name already exists in ${to}: ${conflicts.join(", ")}`);
   if (failed.length > 0) c.warn.push(`Could not move on the server: ${failed.join(", ")}`);
 }
+// POST /file-uploader/rename?api=1 id, name (the new name, in the file's folder),
+// overwrite=1: renames a file (on disk too). A file of the upload with that name (in
+// the trash too) is only replaced with overwrite=1: its records are deleted.
+// Answers { ok, file } | 409 { conflict: { name, trashed } } | { error }.
+async function rename(req, res) {
+  let a = req.auth;
+  let c = { user_name: a.user_name, admin: a.admin };
+  let fail = (message, status = 400) => Object.assign(new Error(message), { status });
+  try {
+    let b = req.body || {};
+    let data = db.prepare("SELECT * FROM SentFiles WHERE id = ? AND stt = 1").get(parseInt(b.id, 10) || 0);
+    if (!data) throw fail("ファイルが見つかりません。", 404);
+    if (!is_removable_file(c, data.tag)) throw fail("ほかのユーザのファイルは名前を変えられません。", 403);
+    let raw = String(b.name ?? "").trim();
+    if (/[\/\\]/.test(raw)) throw fail("名前に / や \\ は使えません。");
+    let base = safe_str(raw);
+    if (base === "" || base === "." || base === ".." || base.length > 255 || /[\x00-\x1f\x7f]/.test(base)) {
+      throw fail("この名前は使えません。");
+    }
+    if (ext_of(base) == "php") base += ".txt";
+    let folder = data.name.includes("/") ? data.name.slice(0, data.name.lastIndexOf("/") + 1) : "";
+    let name = folder + base;
+    let file = () => ({ id: data.id, name: unsafe_str(name) });
+    if (name === data.name) {
+      return res.json({ ok: true, file: file() });
+    }
+    let root = C.upload_root_of(data);
+    let dst = `${root}/${name}`;
+    let result = await U.with_lock("dir:" + root, () => {
+      let now = db.prepare("SELECT * FROM SentFiles WHERE id = ? AND stt = 1").get(data.id);
+      if (!now || now.name !== data.name || now.path !== data.path) throw fail("ファイルが変更されました。一覧を読み込み直してください。", 409);
+      if (C.is_dir(abs(dst))) throw fail("同じ名前のフォルダがあるので、この名前にはできません。", 409);
+      let same = db.prepare("SELECT * FROM SentFiles WHERE tag = ? AND code = ? AND name = ? AND path != ?").all(data.tag, data.code, name, data.path);
+      let on_disk = false;
+      try {
+        fs.lstatSync(abs(dst));
+        on_disk = true;
+      } catch (e) {}
+      if ((same.length > 0 || on_disk) && b.overwrite != "1") {
+        return { conflict: { name: unsafe_str(name), trashed: same.length > 0 && same.every(r => r.stt == 0) } };
+      }
+      // Overwrite: the records with the name go, with their file.
+      for (let r of same) {
+        remove_file_record(r);
+      }
+      if (C.is_file(abs(data.path))) {
+        fs.renameSync(abs(data.path), abs(dst));
+      }
+      // Older duplicate records share the path; they are renamed along.
+      db.prepare("UPDATE SentFiles SET name = ?, path = ? WHERE path = ? AND tag = ?").run(name, dst, data.path, data.tag);
+      return { ok: true, replaced: same.length > 0 || on_disk };
+    });
+    if (result.conflict) {
+      return res.status(409).json(result);
+    }
+    res.json({ ok: true, replaced: result.replaced, file: file() });
+  } catch (e) {
+    if (!e.status || e.status >= 500) console.error(new Date().toISOString(), "[rename]", e);
+    res.status(e.status && e.status < 500 ? e.status : 500).json({ error: e.status && e.status < 500 ? e.message : "名前を変更できませんでした。" });
+  }
+}
 async function process_files_convert(c) {
   if (!nonempty(c.body.convert) || !nonempty(c.body["convert-file"])) {
     return;
@@ -1025,6 +1086,9 @@ function show_files_list(c, show_trash, file_tag) {
       if (can_convert) {
         o += show_convert_menu(c, data);
       }
+      if (can_edit) {
+        o += `<button type="button" class="btn btn-icon file-rename" onclick="open_rename_dialog(${data.id}, ${h(JSON.stringify(unsafe_str(data.base)))}, this)" title="Rename" aria-label="Rename ${data.base}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>`;
+      }
       if (c.img_exts.includes(file_ext)) {
         o += `<button type="button" class="btn" onclick="set_background(${h(JSON.stringify(U.file_url(data.path)))})">Set bg</button>`;
       } else if (c.convert_enabled && file_ext == "tex") {
@@ -1357,4 +1421,4 @@ function full_page(c, v) {
 </html>`;
 }
 
-module.exports = { handle, pick_background, is_removable_file, remove_file_record, prune_upload_dir };
+module.exports = { handle, rename, pick_background, is_removable_file, remove_file_record, prune_upload_dir };

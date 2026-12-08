@@ -176,6 +176,7 @@ app.post("/reset", site, body, pages.reset_post);
 app.post("/logout", site, body, pages.logout_post);
 
 // Long jobs (saving from a URL, video conversion) and their progress, as JSON.
+app.post("/file-uploader/rename", site, body, uploader.rename);
 app.get("/file-uploader/jobs", site, jobs.list);
 app.post("/file-uploader/jobs", site, body, jobs.create);
 app.post("/file-uploader/jobs/:id/cancel", site, body, jobs.cancel);
