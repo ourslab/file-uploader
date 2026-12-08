@@ -1193,7 +1193,7 @@ function print_img(img_url) {
 }
 // ---- Profile dialog: user name, birthday and favorite ----
 // profile (set by the server): { name, unset, birthday: "yyyy-mm-dd" or "", favorite, names, locked,
-//   signed_in, email, protected (names that need a password sign-in), apply_url }
+//   signed_in, email, protected (names with a password: switching to them asks for it), apply_url }
 let profile = { name: "", unset: true, birthday: "", favorite: "", names: [], locked: false, signed_in: false, email: "", protected: [], apply_url: "" };
 function decode_html(s) {
   let t = document.createElement("textarea");
@@ -1257,7 +1257,7 @@ function open_profile(opts={}) {
         <span class="profile-label">名前 <em>必須</em></span>
         <input name="name" type="text" maxlength="64" autocomplete="nickname" list="profile-names" placeholder="例: sato" required>
         <datalist id="profile-names"></datalist>
-        <span class="profile-hint">登録済みのユーザから選びます。パスワードのあるユーザはログインが必要です。</span>
+        <span class="profile-hint">登録済みのユーザから選びます。切り替えるにはそのユーザのパスワードが必要です。</span>
       </label>
       <label class="profile-field profile-email">
         <span class="profile-label">メールアドレス <em>必須</em></span>
@@ -1329,12 +1329,26 @@ function open_profile(opts={}) {
   let norm = n => n.trim().replace(/ /g, "_");
   let existing = new Set(profile.names.map(norm));
   let switching = () => mode == "profile" && norm(f.name.value) != norm(profile.name) && existing.has(norm(f.name.value));
+  // Switching needs the password of that user: whoever takes the name must be able to
+  // sign in as them. Users without a password cannot be switched to.
+  let has_password = n => (profile.protected || []).map(norm).includes(norm(n));
   let switch_note = document.createElement("p");
   switch_note.className = "profile-switch";
   switch_note.hidden = true;
   f.birthday.closest(".profile-field").before(switch_note);
+  let pw_field = document.createElement("label");
+  pw_field.className = "profile-field profile-password";
+  pw_field.innerHTML = `<span class="profile-label"></span><input name="user_password" type="password" autocomplete="current-password">`;
+  pw_field.style.display = "none";
+  switch_note.after(pw_field);
   let update_switch = () => {
     let on = switching();
+    let target = norm(f.name.value);
+    pw_field.style.display = on && has_password(target) ? "" : "none";
+    pw_field.querySelector(".profile-label").textContent = `${target} のパスワード`;
+    if (!on) {
+      f.user_password.value = "";
+    }
     f.birthday.disabled = f.favorite.disabled = on;
     f.birthday.value = on ? "" : (f.birthday.dataset.keep ?? f.birthday.value);
     f.favorite.value = on ? "" : (f.favorite.dataset.keep ?? f.favorite.value);
@@ -1343,7 +1357,13 @@ function open_profile(opts={}) {
       delete f.favorite.dataset.keep;
     }
     switch_note.hidden = !on;
-    switch_note.textContent = on ? `既存のユーザ「${norm(f.name.value)}」に切り替えます。誕生日と好きなものは ${norm(f.name.value)} さんの登録内容がそのまま使われます。` : "";
+    if (on && has_password(target)) {
+      switch_note.textContent = `既存のユーザ「${target}」に切り替えます。本人であることを確かめるため、${target} のパスワードを入力してください。誕生日と好きなものは ${target} さんの登録内容がそのまま使われます。`;
+    } else if (on) {
+      switch_note.textContent = `ユーザ「${target}」にはパスワードが設定されていないため、本人か確認できず切り替えられません。管理者にパスワード設定メールの送信を依頼してください。`;
+    } else {
+      switch_note.textContent = "";
+    }
   };
   // Keep what was typed, to bring it back when the name is changed back.
   f.name.addEventListener("input", () => {
@@ -1388,10 +1408,17 @@ function open_profile(opts={}) {
       f.name.focus();
       return;
     }
-    // A user with a password: sign in as them instead.
-    if (mode == "profile" && norm(n) != norm(profile.name) && (profile.protected || []).map(norm).includes(norm(n))) {
-      location.href = "/login?name=" + encodeURIComponent(norm(n)) + "&next=" + encodeURIComponent(location.pathname + location.search);
-      return;
+    if (switching()) {
+      if (!has_password(n)) {
+        error.textContent = `ユーザ「${norm(n)}」はパスワード未設定のため切り替えられません。`;
+        f.name.focus();
+        return;
+      }
+      if (!f.user_password.value) {
+        error.textContent = `${norm(n)} のパスワードを入力してください。`;
+        f.user_password.focus();
+        return;
+      }
     }
     let email = f.email.value.trim();
     if (with_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -1408,6 +1435,9 @@ function open_profile(opts={}) {
     let post = create_form();
     if (mode == "profile") {
       post.appendChild(create_form_input("user-name", n));
+      if (switching()) {
+        post.appendChild(create_form_input("user-password", f.user_password.value));
+      }
       if (with_email && !switching()) {
         post.appendChild(create_form_input("user-email", email));
       }

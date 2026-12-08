@@ -83,8 +83,9 @@ function site(req, res, next) {
   if (setting_int("debug") && !req.auth.admin && !open) {
     return res.status(503).sendFile(path.join(ROOT, "maintenance.html"));
   }
-  // Password mode: sign in first.
-  if (req.auth.mode == "password" && !req.auth.user && !open) {
+  // Nothing (file lists, files, tags, birthdays, editor, Slack archive) without a user:
+  // signed in with a password, or (in the "ip" mode) a browser already known as a user.
+  if (!req.auth.user && !open) {
     if (req.method == "GET" && !("ajax" in req.query) && !/[?&]api=/.test(req.originalUrl)) {
       return res.redirect(302, "/login?next=" + encodeURIComponent(req.originalUrl));
     }

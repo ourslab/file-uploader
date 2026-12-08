@@ -95,28 +95,46 @@ function process_user_name(c) {
     return;
   }
   let existing = auth.user_by_name(new_name);
-  if (existing && existing.password_hash && new_name != a.user_name) {
-    // A user with a password is only used after signing in as them.
-    c.warn.push(`${new_name} is protected by a password. Use Login to sign in as ${new_name}.`);
+  let keep_birthday = () => {
     for (let k of ["name", "year", "month", "day", "favorite"]) delete c.body[`birthday-${k}`];
-    return;
-  }
+  };
   if (!existing) {
     // Accounts are made by administrators or by an approved application (/signup).
     c.warn.push(`There is no user named ${new_name}. Choose an existing user, or apply for an account: <a href="/signup">/signup</a>`);
-    for (let k of ["name", "year", "month", "day", "favorite"]) delete c.body[`birthday-${k}`];
+    keep_birthday();
     return;
-  } else if (new_name != a.user_name) {
-    // Switching to an existing user: their birthday and favorite stay as they are,
-    // whatever the form sent along.
-    for (let k of ["name", "year", "month", "day", "favorite"]) delete c.body[`birthday-${k}`];
   }
-  let user = auth.user_by_name(new_name);
+  let switching = existing.id != a.user_id;
+  if (switching) {
+    // Taking over an existing user's name (and their files): only for someone who can
+    // sign in as them, so their password is checked here. Their birthday and favorite
+    // stay as they are, whatever the form sent along.
+    keep_birthday();
+    if (!existing.password_hash) {
+      c.warn.push(`${new_name} has no password, so this browser cannot be checked as ${new_name}. Ask an administrator to send ${new_name} a password mail.`);
+      return;
+    }
+    if (auth.login_blocked(a.ip)) {
+      c.warn.push("Too many wrong passwords. Try again later.");
+      return;
+    }
+    if (!auth.verify_password(String(c.body["user-password"] ?? ""), existing.password_hash)) {
+      auth.login_failed(a.ip);
+      c.warn.push(`The password of ${new_name} is wrong. The name was not changed.`);
+      return;
+    }
+    auth.login_succeeded(a.ip);
+  }
+  let user = existing;
   if (user) {
-    let changed = new_name != a.user_name || a.user_unset;
-    // Another name: the admin rights of a password sign-in do not come along.
-    let keep_auth = !changed && a.authenticated;
+    let changed = switching || a.user_unset;
+    // Switching: signed in as that user (their password was given). The same user:
+    // as before.
+    let keep_auth = switching || a.authenticated;
     auth.token_bind(a.token_hash, user.id, a.ip, keep_auth ? 1 : 0);
+    if (switching) {
+      db.prepare("UPDATE Users SET last_login = datetime('now', 'localtime') WHERE id = ?").run(user.id);
+    }
     auth.ip_remember(a.ip, user.id);
     a.user = user;
     a.user_id = user.id;

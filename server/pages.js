@@ -63,10 +63,9 @@ function login_page(req, res, error = "", status = 200, notice = "") {
   if (!notice && req.query.reset == "1") notice = "パスワードを変更しました。新しいパスワードでログインしてください。";
   let lead = a.mode == "password"
     ? "ユーザ名（またはメールアドレス）とパスワードでログインしてください。"
-    : "パスワードを設定したユーザとしてログインします。";
+    : "ユーザ名（またはメールアドレス）とパスワードでログインしてください。一度ログインしたブラウザは次から自動で認識されます。";
   let links = [`<a href="/forgot">パスワードを忘れた場合</a>`];
   if (applications_open()) links.push(`<a href="/signup">アカウントを申請</a>`);
-  if (a.mode == "ip") links.push(`<a href="${h(next)}">戻る</a>`);
   card(res, status, "Login", `
     <form method="POST" action="/login">
       <h1>ログイン</h1>
