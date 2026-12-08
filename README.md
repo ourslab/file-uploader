@@ -141,8 +141,14 @@ npm run admin -- get                           # 設定の一覧
 5. 旧版の管理者は Basic 認証（ユーザ名とパスワードの MD5 の照合）でしたが、廃止しました。
    ログに出る起動時の管理者でログインし、必要なユーザにパスワードと管理者権限を付けてください。
 
-Slack アーカイブのデータ（`SlackArchivedData`, `SlackUsers`）を書き込む外部ツールは MySQL に書いているので、
-SQLite に書くよう変更するか、`import-mysql` を定期的に実行してください。
+cron で動かしている Slack 連携のスクリプト（favorite-configurations の `scripts/slack-api-archiver` と
+`scripts/slack-api-birthday`）は SQLite を読み書きするよう変更済みです。`slack_api_secret.py` に
+データベースの場所を追加してください（cron を実行するユーザがそのファイルとフォルダに書き込める必要があります）。
+
+```python
+FILE_UPLOADER_DB = "/path/to/file-uploader/data/file-uploader.sqlite3"   # config.json の db_path
+SLACK_FILES_DIR = "/path/to/slack-archiver/files"                          # 省略時は従来のパス（slack_dir + /files）
+```
 
 ## 外部公開
 
