@@ -5,7 +5,7 @@ Node.js（Express）+ SQLite で動き、pm2 で常駐させます。
 
 ## 必要なもの
 
-- Node.js 18 以上、pm2（`npm install -g pm2`）
+- Node.js 22.13 以上（標準の SQLite `node:sqlite` を使うので、ネイティブモジュールのビルドは不要）、pm2（`npm install -g pm2`）
 - 変換に使うコマンド: ImageMagick（`convert`, `identify`）、Ghostscript（`gs`）、`zip` / `unzip`、
   TeX Live（`platex`, `dvipdfmx` など）、`pdfjam`（PDF の結合）
 

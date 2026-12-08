@@ -1,14 +1,64 @@
-// SQLite database (better-sqlite3, synchronous). The tables are those of the PHP/MySQL
-// version (mysql-init.sql), so its data can be imported as is (scripts/import-mysql.js).
-// Text values are stored HTML-escaped (util.safe_str), as before.
+// SQLite database (node:sqlite, Node's built-in SQLite: no native module to build). The
+// tables are those of the PHP/MySQL version (mysql-init.sql), so its data can be imported
+// as is (scripts/import-mysql.js). Text values are stored HTML-escaped (util.safe_str),
+// as before.
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const Database = require("better-sqlite3");
 const config = require("./config");
 
+// node:sqlite warns that it is experimental at every start: only that warning is dropped.
+function load_sqlite() {
+  let emit = process.emitWarning;
+  process.emitWarning = function (warning, ...rest) {
+    if (/SQLite is an experimental feature/.test(String(warning && warning.message || warning))) {
+      return;
+    }
+    return emit.call(process, warning, ...rest);
+  };
+  try {
+    return require("node:sqlite");
+  } finally {
+    process.emitWarning = emit;
+  }
+}
+const sqlite = load_sqlite();
+
+// The few calls the code uses, as better-sqlite3 has them: prepare (get / all / run),
+// exec, pragma, transaction, backup and close.
+function open(file) {
+  const raw = new sqlite.DatabaseSync(file);
+  let depth = 0;
+  return {
+    raw,
+    prepare: sql => raw.prepare(sql),
+    exec: sql => raw.exec(sql),
+    pragma: text => raw.exec(`PRAGMA ${text}`),
+    // fn runs in one transaction (nested ones as savepoints); an exception rolls it back.
+    transaction: fn => (...args) => {
+      let level = depth++;
+      raw.exec(level ? `SAVEPOINT sp${level}` : "BEGIN");
+      try {
+        let result = fn(...args);
+        raw.exec(level ? `RELEASE sp${level}` : "COMMIT");
+        return result;
+      } catch (e) {
+        raw.exec(level ? `ROLLBACK TO sp${level}; RELEASE sp${level}` : "ROLLBACK");
+        throw e;
+      } finally {
+        depth--;
+      }
+    },
+    // A consistent copy of the database in one file.
+    backup: async dest => {
+      raw.prepare("VACUUM INTO ?").run(dest);
+    },
+    close: () => raw.close(),
+  };
+}
+
 fs.mkdirSync(path.dirname(config.db_path), { recursive: true });
-const db = new Database(config.db_path);
+const db = open(config.db_path);
 db.pragma("journal_mode = WAL");
 db.pragma("busy_timeout = 5000");
 db.pragma("foreign_keys = OFF");
