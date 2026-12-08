@@ -49,7 +49,7 @@ function flash(msg, kind = "error") {
   return msg ? `<p class="flash ${kind}" role="${kind == "error" ? "alert" : "status"}">${h(msg)}</p>` : "";
 }
 function applications_open() {
-  return setting("allow_applications") == "1";
+  return mail.configured() && setting("allow_applications") == "1";
 }
 function mail_error(e) {
   console.error(new Date().toISOString(), "[mail] sending failed:", e && e.message ? e.message : e);
@@ -66,13 +66,22 @@ function login_page(req, res, error = "", status = 200, notice = "") {
     : "ユーザ名（またはメールアドレス）とパスワードでログインしてください。一度ログインしたブラウザは次から自動で認識されます。";
   let links = [`<a href="/forgot">パスワードを忘れた場合</a>`];
   if (applications_open()) links.push(`<a href="/signup">アカウントを申請</a>`);
+  let label = "ユーザ名またはメールアドレス";
+  if (a.mode == "simple") {
+    // Without mail, users are known by their browser; only the startup administrator
+    // signs in.
+    lead = "管理者ページ用のログインです。サーバの起動時にログ（pm2 logs）に表示されるユーザ名とパスワードを入力してください。";
+    links = [`<a href="/file-uploader/">ファイルアップローダに戻る</a>`];
+    label = "ユーザ名";
+    if (!req.query.next && !(req.body && req.body.next)) next = "/admin/";
+  }
   card(res, status, "Login", `
     <form method="POST" action="/login">
       <h1>ログイン</h1>
       <p class="lead">${lead}</p>
       ${flash(error)}${flash(notice, "ok")}
       <input type="hidden" name="next" value="${h(next)}">
-      <label class="field"><span>ユーザ名またはメールアドレス</span>
+      <label class="field"><span>${label}</span>
         <input type="text" name="name" autocomplete="username" required autofocus value="${h(name)}">
       </label>
       <label class="field"><span>パスワード</span>
@@ -90,6 +99,10 @@ function login_post(req, res) {
   let input = String(req.body.name || "").trim();
   let user = input.includes("@") ? accounts.user_by_email(input) : null;
   user = user || (input ? auth.user_by_name(safe_str(input)) : null);
+  // Without mail, only the startup administrator has a password to sign in with.
+  if (user && a.mode == "simple" && !user.startup_admin) {
+    user = null;
+  }
   if (!user || !auth.verify_password(String(req.body.password || ""), user.password_hash)) {
     auth.login_failed(a.ip);
     return login_page(req, res, "ユーザ名またはパスワードが違います。", 401);
@@ -314,9 +327,12 @@ function admin_page(req, res) {
   let note = "";
   if (req.query.ok) note = flash(req.query.ok, "ok");
   if (req.query.error) note = flash(req.query.error);
-  let mode = setting("auth_mode");
+  let mode = a.mode;
+  let simple = mode == "simple";
   let me = auth.user_by_id(a.user_id);
-  if (me.startup_admin) {
+  if (simple) {
+    note += flash("メール（SMTP_HOST）が未設定なので簡易認証です。ユーザはブラウザごとの識別だけで、名前を入力すれば使えます（申請・パスワード・メールは使いません）。管理者ページには、サーバ起動時にログに出る管理者でログインします。", "ok");
+  } else if (me.startup_admin) {
     note += flash("このアカウント（起動時の管理者）はサーバを再起動すると消えます。普段使う管理者は Users で作成するか、既存のユーザに管理者権限を付けてください。", "ok");
   } else if (!me.email) {
     note += flash("あなたのアカウントにメールアドレスがありません。申請の通知とパスワードの再設定に使うので、Users の Email から登録してください。");
@@ -395,10 +411,10 @@ function admin_page(req, res) {
       <td class="mono">${h(u.last_login || "")}</td>
       <td><div class="actions">
         <button type="button" class="btn btn-small" onclick="open_dialog('email', ${u.id}, ${name_js}, ${email_js})">Email</button>
-        ${u.email ? `<form method="POST" action="/admin/users/${u.id}/reset-mail" onsubmit="return confirm('Send a password reset link to ' + ${email_js} + '?')"><button class="btn btn-small">Reset mail</button></form>` : ""}
-        <button type="button" class="btn btn-small" onclick="open_dialog('password', ${u.id}, ${name_js})">Password</button>
+        ${u.email && !simple ? `<form method="POST" action="/admin/users/${u.id}/reset-mail" onsubmit="return confirm('Send a password reset link to ' + ${email_js} + '?')"><button class="btn btn-small">Reset mail</button></form>` : ""}
+        ${simple ? "" : `<button type="button" class="btn btn-small" onclick="open_dialog('password', ${u.id}, ${name_js})">Password</button>`}
         <button type="button" class="btn btn-small" onclick="open_dialog('rename', ${u.id}, ${name_js})">Rename</button>
-        ${mine ? "" : `<form method="POST" action="/admin/users/${u.id}/admin"><input type="hidden" name="value" value="${u.is_admin ? 0 : 1}"><button class="btn btn-small">${u.is_admin ? "Remove admin" : "Make admin"}</button></form>`}
+        ${mine || simple ? "" : `<form method="POST" action="/admin/users/${u.id}/admin"><input type="hidden" name="value" value="${u.is_admin ? 0 : 1}"><button class="btn btn-small">${u.is_admin ? "Remove admin" : "Make admin"}</button></form>`}
         <form method="POST" action="/admin/users/${u.id}/signout" onsubmit="return confirm('Sign out every browser of this user?')"><button class="btn btn-small">Sign out</button></form>
         ${mine ? "" : `<form method="POST" action="/admin/users/${u.id}/delete" onsubmit="return confirm('Delete the user ' + ${name_js} + '? Their files stay under the tag of the same name.')"><button class="btn btn-small btn-danger">Delete</button></form>`}
       </div></td>
@@ -430,7 +446,7 @@ function admin_page(req, res) {
   let trash_total = db.prepare("SELECT COUNT(*) n FROM SentFiles WHERE stt = 0").get().n;
   let mail_state = mail.configured()
     ? `SMTP ${h(config.mail.host)}:${config.mail.port} · from ${h(config.mail.from || "(default)")}`
-    : '<span class="badge warn">not configured</span> mails are only written to the log (pm2 logs)';
+    : '<span class="badge warn">not configured</span> (SMTP_HOST is empty): simple login mode, no mails';
   let base_state = config.app_base_url ? h(config.app_base_url)
     : (setting("domain_name") ? `${h(mail.base_url(req))} <span class="muted">(from domain_name; set APP_BASE_URL to be sure)</span>` : '<span class="badge warn">not set</span> links in mails use the address of each request: set APP_BASE_URL');
 
@@ -440,7 +456,7 @@ function admin_page(req, res) {
       <a href="/file-uploader/"><img src="/file-uploader/logo.png" alt="File uploader"></a>
       <nav>
         <a href="#settings">Settings</a>
-        <a href="#applications">Applications${pending.length ? ` <span class="badge admin">${pending.length}</span>` : ""}</a>
+        ${simple ? "" : `<a href="#applications">Applications${pending.length ? ` <span class="badge admin">${pending.length}</span>` : ""}</a>`}
         <a href="#users">Users</a>
         <a href="#browsers">Browsers</a>
         <a href="#system">System</a>
@@ -452,7 +468,8 @@ function admin_page(req, res) {
       ${note}
       <section class="card" id="settings">
         <h2>Server settings</h2>
-        <p class="lead">Changes take effect immediately. Current login mode: <b>${mode == "password" ? "user name + password" : "IP address + browser"}</b>.
+        <p class="lead">Changes take effect immediately. Current login mode: <b>${simple ? "simple (browser only; no mail)" : mode == "password" ? "user name + password" : "IP address + browser"}</b>.
+        ${simple ? "Mail is not configured (SMTP_HOST), so <code>auth_mode</code> and <code>allow_applications</code> have no effect." : ""}
         ${mode == "ip" && without_pw > 0 ? `Before switching to <code>password</code>, give the users who need to sign in a password or send them a reset mail (${without_pw} users have no password).` : ""}</p>
         <form method="POST" action="/admin/settings">
           <div class="settings">${settings_rows}</div>
@@ -460,7 +477,7 @@ function admin_page(req, res) {
         </form>
       </section>
 
-      <section class="card" id="applications">
+      ${simple ? "" : `<section class="card" id="applications">
         <h2>Account applications</h2>
         <p class="lead">${applications_open() ? "Anyone can apply at <a href=\"/signup\" target=\"_blank\">/signup</a>; administrators with an e-mail address are told by mail." : "Applications are closed (allow_applications is off): only administrators create accounts."} Approving creates the account with the password the applicant chose and tells them by mail.</p>
         ${pending.length ? `<div class="table-wrap"><table>
@@ -471,11 +488,16 @@ function admin_page(req, res) {
           <thead><tr><th>Name</th><th>Email</th><th>Result</th><th>When</th><th>By</th></tr></thead>
           <tbody>${recent}</tbody>
         </table></div></details>` : ""}
-      </section>
+      </section>`}
 
       <section class="card" id="users">
         <h2>Users</h2>
-        <p class="lead">A user's name is also the tag of their files. Administrators must sign in with a password.
+        ${simple ? `<p class="lead">A user's name is also the tag of their files. Users are made when a browser enters a new name; they can also be added here.</p>
+        <form class="inline-form" method="POST" action="/admin/users">
+          <label class="field"><span>New user name</span><input type="text" name="name" maxlength="64" required></label>
+          <label class="field"><span>Email (optional)</span><input type="email" name="email" maxlength="254"></label>
+          <button type="submit" class="btn btn-primary">Add user</button>
+        </form>` : `<p class="lead">A user's name is also the tag of their files. Administrators must sign in with a password.
         Without a password, the new user gets a mail with a link to set one (valid ${72} hours).
         ${without_email ? `${without_email} users have no e-mail address: they cannot reset their password by themselves.` : ""}</p>
         <form class="inline-form" method="POST" action="/admin/users">
@@ -484,7 +506,7 @@ function admin_page(req, res) {
           <label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password" placeholder="empty: send a setup link"></label>
           <label class="check"><input type="checkbox" name="is_admin" value="1"> admin</label>
           <button type="submit" class="btn btn-primary">Add user</button>
-        </form>
+        </form>`}
         <div class="table-wrap"><table>
           <thead><tr><th>#</th><th>Name</th><th>Email</th><th>Account</th><th>Files</th><th>Browsers</th><th>Last login</th><th></th></tr></thead>
           <tbody>${user_rows}</tbody>
@@ -516,10 +538,10 @@ function admin_page(req, res) {
           <tr><th>Node.js</th><td class="mono">${h(process.version)} · ${h(os.hostname())} · up ${Math.floor(process.uptime() / 3600)} h</td></tr>
         </tbody></table></div>
         <div class="form-actions">
-          <form class="inline-form" method="POST" action="/admin/test-mail">
+          ${simple ? "" : `<form class="inline-form" method="POST" action="/admin/test-mail">
             <label class="field"><span>Test mail to</span><input type="email" name="to" value="${h(me.email || "")}" required></label>
             <button class="btn">Send test mail</button>
-          </form>
+          </form>`}
           <a class="btn" href="/admin/backup">Download database backup</a>
         </div>
       </section>
@@ -612,6 +634,10 @@ async function send_link(req, user, purpose) {
   await (purpose == "invite" ? mail.account_invite : mail.password_reset)(req, user, url, hours);
 }
 async function create_user(req, res) {
+  if (req.auth.mode == "simple") {
+    let user = accounts.create_user({ name: req.body.name, email: req.body.email, password: "", is_admin: false, email_optional: true });
+    return back(res, `User ${unsafe_str(user.name)} added.`, false, "users");
+  }
   let user = accounts.create_user({
     name: req.body.name, email: req.body.email, password: req.body.password, is_admin: req.body.is_admin == "1",
   });
@@ -664,6 +690,9 @@ function set_password(req, res) {
 }
 async function reset_mail(req, res) {
   let u = editable_user_or_fail(req);
+  if (!mail.configured()) {
+    return back(res, "Mail is not configured (SMTP_HOST).", true, "users");
+  }
   if (!u.email) {
     return back(res, `${unsafe_str(u.name)} has no e-mail address.`, true, "users");
   }

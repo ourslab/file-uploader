@@ -83,9 +83,14 @@ function site(req, res, next) {
   if (setting_int("debug") && !req.auth.admin && !open) {
     return res.status(503).sendFile(path.join(ROOT, "maintenance.html"));
   }
-  // Nothing (file lists, files, tags, birthdays, editor, Slack archive) without a user:
-  // signed in with a password, or (in the "ip" mode) a browser already known as a user.
-  if (!req.auth.user && !open) {
+  // Without mail: applications and password resets (by mail) are off.
+  if (req.auth.mode == "simple" && ["/signup", "/forgot", "/reset"].includes(url_path)) {
+    return res.redirect(302, "/file-uploader/");
+  }
+  // With mail, nothing (file lists, files, tags, birthdays, editor, Slack archive) without
+  // a user: signed in with a password, or (in the "ip" mode) a browser already known as a
+  // user. In the "simple" mode a browser without a user is "public".
+  if (!req.auth.user && !open && req.auth.mode != "simple") {
     if (req.method == "GET" && !("ajax" in req.query) && !/[?&]api=/.test(req.originalUrl)) {
       return res.redirect(302, "/login?next=" + encodeURIComponent(req.originalUrl));
     }

@@ -120,7 +120,7 @@ db.prepare("DELETE FROM ServerConfig WHERE name = 'allow_signup'").run();
 
 // Run-time settings (admin page). name -> [default, description, type]
 const SETTINGS = {
-  auth_mode: ["ip", "How users are identified: \"ip\" = by IP address + browser token (anyone can pick a name), \"password\" = user name and password login", "select:ip,password"],
+  auth_mode: ["ip", "How users are identified: \"ip\" = by IP address + browser token (anyone can pick a name), \"password\" = user name and password login. Only with mail (SMTP_HOST): without it, always the simple mode (browser token only)", "select:ip,password"],
   allow_applications: ["1", "Anyone may apply for an account (/signup); an administrator approves it. Off: only administrators create accounts", "bool"],
   public_mode: ["0", "Public mode: everybody sees the public background and nobody is asked for a name", "bool"],
   debug: ["0", "Maintenance mode: only administrators can use the site", "bool"],

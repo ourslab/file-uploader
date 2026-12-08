@@ -1193,8 +1193,9 @@ function print_img(img_url) {
 }
 // ---- Profile dialog: user name, birthday and favorite ----
 // profile (set by the server): { name, unset, birthday: "yyyy-mm-dd" or "", favorite, names, locked,
-//   signed_in, email, protected (names with a password: switching to them asks for it), apply_url }
-let profile = { name: "", unset: true, birthday: "", favorite: "", names: [], locked: false, signed_in: false, email: "", protected: [], apply_url: "" };
+//   signed_in, email, protected (names with a password: switching to them asks for it), apply_url,
+//   simple (no mail on the server: any name can be entered, a new one makes the user) }
+let profile = { name: "", unset: true, birthday: "", favorite: "", names: [], locked: false, signed_in: false, email: "", protected: [], apply_url: "", simple: false };
 function decode_html(s) {
   let t = document.createElement("textarea");
   t.innerHTML = s || "";
@@ -1228,7 +1229,9 @@ function open_profile(opts={}) {
   let title, lead;
   if (first) {
     title = "はじめまして！";
-    lead = "このブラウザで使うユーザを選んでください。名前はアップロードしたファイルのタグにもなります。" + (profile.apply_url ? "アカウントがない場合は申請してください。" : "アカウントがない場合は管理者に作成を依頼してください。");
+    lead = profile.simple
+      ? "このブラウザで使う名前を入力してください。名前はアップロードしたファイルのタグにもなります。"
+      : "このブラウザで使うユーザを選んでください。名前はアップロードしたファイルのタグにもなります。" + (profile.apply_url ? "アカウントがない場合は申請してください。" : "アカウントがない場合は管理者に作成を依頼してください。");
   } else if (mode == "profile") {
     title = "プロフィール";
     lead = profile.locked ? "誕生日と好きなものを編集します。名前は管理者が変更できます。" : "名前を変えると、このブラウザだけがそのユーザに切り替わります。ほかのブラウザはそのままです。";
@@ -1306,7 +1309,7 @@ function open_profile(opts={}) {
     if (links.childNodes.length) links.append(" · ");
     links.appendChild(a);
   };
-  if (mode == "profile" && !profile.locked && !profile.signed_in) {
+  if (mode == "profile" && !profile.locked && !profile.signed_in && !profile.simple) {
     add_link("/login?next=" + encodeURIComponent(location.pathname + location.search), "パスワードでログイン");
     if (profile.apply_url) add_link(profile.apply_url, "アカウントを申請");
   }
@@ -1357,7 +1360,9 @@ function open_profile(opts={}) {
       delete f.favorite.dataset.keep;
     }
     switch_note.hidden = !on;
-    if (on && has_password(target)) {
+    if (on && profile.simple) {
+      switch_note.textContent = `既存のユーザ「${target}」に切り替えます。誕生日と好きなものは ${target} さんの登録内容がそのまま使われます。`;
+    } else if (on && has_password(target)) {
       switch_note.textContent = `既存のユーザ「${target}」に切り替えます。本人であることを確かめるため、${target} のパスワードを入力してください。誕生日と好きなものは ${target} さんの登録内容がそのまま使われます。`;
     } else if (on) {
       switch_note.textContent = `ユーザ「${target}」にはパスワードが設定されていないため、本人か確認できず切り替えられません。管理者にパスワード設定メールの送信を依頼してください。`;
@@ -1403,12 +1408,12 @@ function open_profile(opts={}) {
       f.name.focus();
       return;
     }
-    if (mode == "profile" && !profile.locked && !profile.names.map(norm).includes(norm(n))) {
+    if (mode == "profile" && !profile.locked && !profile.simple && !profile.names.map(norm).includes(norm(n))) {
       error.textContent = `ユーザ「${norm(n)}」は登録されていません。` + (profile.apply_url ? "下の「アカウントを申請」から申請してください。" : "管理者にアカウントの作成を依頼してください。");
       f.name.focus();
       return;
     }
-    if (switching()) {
+    if (switching() && !profile.simple) {
       if (!has_password(n)) {
         error.textContent = `ユーザ「${norm(n)}」はパスワード未設定のため切り替えられません。`;
         f.name.focus();

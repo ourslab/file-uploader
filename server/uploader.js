@@ -98,6 +98,32 @@ function process_user_name(c) {
   let keep_birthday = () => {
     for (let k of ["name", "year", "month", "day", "favorite"]) delete c.body[`birthday-${k}`];
   };
+  if (a.mode == "simple") {
+    // Without mail (as the PHP version): a new name makes the user; an existing name is
+    // taken over by this browser without a password. The startup administrator's name
+    // is only for its /login.
+    if (existing && existing.startup_admin) {
+      c.warn.push(`The name ${new_name} cannot be used.`);
+      keep_birthday();
+      return;
+    }
+    if (!existing) {
+      let r = db.prepare("INSERT INTO Users (name, created_at) VALUES (?, datetime('now', 'localtime'))").run(new_name);
+      existing = auth.user_by_id(r.lastInsertRowid);
+    } else if (existing.id != a.user_id) {
+      keep_birthday();
+    }
+    let changed = existing.id != a.user_id || a.user_unset;
+    auth.token_bind(a.token_hash, existing.id, a.ip, 0);
+    if (changed) {
+      db.prepare("UPDATE Users SET last_login = datetime('now', 'localtime') WHERE id = ?").run(existing.id);
+    }
+    Object.assign(a, { user: existing, user_id: existing.id, user_name: existing.name, user_unset: false, authenticated: false, admin: false });
+    if (changed) {
+      c.msg.push(`This browser now uses the name ${a.user_name}.`);
+    }
+    return;
+  }
   if (!existing) {
     // Accounts are made by administrators or by an approved application (/signup).
     c.warn.push(`There is no user named ${new_name}. Choose an existing user, or apply for an account: <a href="/signup">/signup</a>`);
@@ -150,7 +176,7 @@ function process_user_name(c) {
 // The e-mail address of a signed-in user (profile dialog). Only after a password
 // sign-in: the address is where password reset links go.
 function process_user_email(c) {
-  if (!has(c.body, "user-email") || !c.auth.user) {
+  if (!has(c.body, "user-email") || !c.auth.user || c.auth.mode == "simple") {
     return;
   }
   if (!c.auth.authenticated) {
@@ -601,12 +627,12 @@ function show_tags_list(c, file_tag) {
     o += "</li>";
   }
   o += "<li class=\"action drop-tag\" data-drop-new-tag=\"1\"><a onclick=\"change_tag()\">+ Create a new tag</a></li>";
-  if (c.auth.mode == "ip") {
+  if (c.auth.mode != "password") {
     o += "<li class=\"hide\"><a onclick=\"change_user_name()\">Change username</a></li>";
   }
   if (c.auth.authenticated) {
     o += "<li class=\"hide\"><a onclick=\"logout()\">Logout</a></li>";
-  } else {
+  } else if (c.auth.mode != "simple") {
     o += "<li class=\"hide\"><a onclick=\"login()\">Login</a></li>";
   }
   if (c.admin) {
@@ -1120,12 +1146,14 @@ async function handle(req, res) {
       email: a.authenticated ? (a.user.email || "") : "",
       // Users that need a password sign-in, and where to apply for a new account.
       protected: [],
-      apply_url: setting("allow_applications") == "1" ? "/signup" : "",
+      apply_url: a.mode != "simple" && setting("allow_applications") == "1" ? "/signup" : "",
+      // Without mail: any name can be entered (a new one makes the user), no passwords.
+      simple: a.mode == "simple",
     };
-    if (a.mode == "ip") {
-      let rows = db.prepare("SELECT DISTINCT name, password_hash IS NOT NULL AS protected FROM Users WHERE name != 'public' ORDER BY name").all();
+    if (a.mode != "password") {
+      let rows = db.prepare("SELECT DISTINCT name, password_hash IS NOT NULL AS protected FROM Users WHERE name != 'public' AND startup_admin = 0 ORDER BY name").all();
       profile.names = rows.map(r => unsafe_str(r.name));
-      profile.protected = rows.filter(r => r.protected).map(r => unsafe_str(r.name));
+      profile.protected = a.mode == "simple" ? [] : rows.filter(r => r.protected).map(r => unsafe_str(r.name));
     }
     js_init += `profile = ${U.js(profile)};`;
     if (!c.public_mode) {

@@ -1,4 +1,10 @@
-// Who is this? Two modes, chosen by the setting auth_mode (admin page):
+// Who is this? Without mail (SMTP_HOST empty) always the "simple" mode; with mail, one of
+// two modes chosen by the setting auth_mode (admin page):
+//
+// "simple" (no mail): the browser token (cookie) alone. A browser without one bound to a
+//   user is "public" until a name is entered in the profile dialog; any name can be
+//   entered (a new one makes the user). No passwords, except the startup administrator's
+//   (printed to the log), which signs in at /login for the admin page.
 //
 // "ip" (as the PHP version):
 //   1. A browser token (cookie, one per browser) bound to a user name.
@@ -101,9 +107,17 @@ function user_by_name(name) {
   return db.prepare("SELECT * FROM Users WHERE name = ?").get(name);
 }
 
+// The mode in effect: "simple" without mail, else the setting auth_mode.
+function auth_mode() {
+  if (!config.mail.host) {
+    return "simple";
+  }
+  return setting("auth_mode") == "password" ? "password" : "ip";
+}
+
 // Fills req.auth: { mode, ip, token_hash, user_id, user_name, user_unset, authenticated, admin, user }
 function identify(req, res) {
-  let mode = setting("auth_mode") == "password" ? "password" : "ip";
+  let mode = auth_mode();
   let ip = client_ip(req);
   let cookies = parse_cookies(req);
   let token = cookies[COOKIE] || "";
@@ -127,7 +141,11 @@ function identify(req, res) {
   let user = row ? user_by_id(row.user_id) : null;
   // A user with a password is only this browser's user after signing in as them,
   // in both modes (in the "ip" mode, users without a password are known by name).
-  let ok = row && user && (row.authenticated || (mode == "ip" && !user.password_hash));
+  // In the "simple" mode the token is enough (the startup administrator still needs its
+  // password).
+  let ok = row && user && (row.authenticated
+    || (mode == "ip" && !user.password_hash)
+    || (mode == "simple" && !user.startup_admin));
   if (ok) {
     auth.user = user;
     auth.authenticated = !!row.authenticated;
@@ -161,10 +179,10 @@ function sign_in(req, user) {
     ip_remember(req.auth.ip, user.id);
   }
 }
-// Sign out: in the password mode the browser forgets the user; in the ip mode it keeps
-// the name but loses the admin rights.
+// Sign out: in the password mode the browser forgets the user; in the other modes it
+// keeps the name but loses the admin rights (the startup administrator's name too).
 function sign_out(req) {
-  if (req.auth.mode == "password") {
+  if (req.auth.mode == "password" || (req.auth.user && req.auth.user.startup_admin)) {
     db.prepare("DELETE FROM UserTokens WHERE token_hash = ?").run(req.auth.token_hash);
   } else {
     db.prepare("UPDATE UserTokens SET authenticated = 0 WHERE token_hash = ?").run(req.auth.token_hash);
@@ -195,6 +213,6 @@ function login_succeeded(ip) {
 }
 
 module.exports = {
-  identify, sign_in, sign_out, hash_password, verify_password, token_bind, ip_remember,
+  auth_mode, identify, sign_in, sign_out, hash_password, verify_password, token_bind, ip_remember,
   user_by_id, user_by_name, client_ip, is_secure, login_blocked, login_failed, login_succeeded,
 };

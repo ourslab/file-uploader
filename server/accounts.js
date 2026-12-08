@@ -104,9 +104,10 @@ function reject_application(id, reviewer_id) {
 }
 
 // ---- accounts made by administrators ----
-function create_user({ name, email, password, is_admin }) {
+function create_user({ name, email, password, is_admin, email_optional = false }) {
   name = check_new_name(name);
-  email = check_email(email);
+  // Without mail (the "simple" login mode) the address may be left out.
+  email = email_optional && String(email ?? "").trim() === "" ? null : check_email(email);
   let hash = null;
   if (String(password ?? "") !== "") {
     hash = auth.hash_password(check_password(password));
