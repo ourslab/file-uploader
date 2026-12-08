@@ -57,7 +57,7 @@ function same_origin(req) {
   }
   return hosts.includes(host);
 }
-const PUBLIC_PATHS = ["/login", "/signup", "/logout"];
+const PUBLIC_PATHS = ["/login", "/signup", "/logout", "/forgot", "/reset"];
 function site(req, res, next) {
   // Forms of other sites must not act for the user (the cookie is also SameSite=Lax).
   if (req.method == "POST" && !same_origin(req)) {
@@ -152,8 +152,12 @@ for (let old of ["/index.php", "/file-uploader/index.php", "/latex-editor/index.
 }
 app.get("/login", site, (req, res) => (req.auth.user && req.auth.authenticated ? res.redirect(302, req.query.next && /^\/(?![\/\\])/.test(req.query.next) ? req.query.next : "/file-uploader/") : pages.login_page(req, res)));
 app.post("/login", site, body, pages.login_post);
-app.get("/signup", site, (req, res) => (pages.signup_allowed(req) ? pages.signup_page(req, res) : res.redirect(302, "/login")));
+app.get("/signup", site, (req, res) => pages.signup_page(req, res));
 app.post("/signup", site, body, pages.signup_post);
+app.get("/forgot", site, (req, res) => pages.forgot_page(req, res));
+app.post("/forgot", site, body, (req, res, next) => pages.forgot_post(req, res).catch(next));
+app.get("/reset", site, (req, res) => pages.reset_page(req, res));
+app.post("/reset", site, body, pages.reset_post);
 app.post("/logout", site, body, pages.logout_post);
 
 app.all("/file-uploader/", site, body, (req, res, next) => uploader.handle(req, res).catch(next));
@@ -165,15 +169,21 @@ app.get("/slack-archiver/", site, slack.handle);
 const admin = express.Router();
 admin.use(site, pages.require_admin, body);
 admin.get("/", pages.admin_page);
-admin.post("/settings", pages.save_settings);
-admin.post("/users", pages.create_user);
-admin.post("/users/:id/password", pages.set_password);
-admin.post("/users/:id/rename", pages.rename_user);
-admin.post("/users/:id/admin", pages.set_admin);
-admin.post("/users/:id/signout", pages.sign_out_user);
-admin.post("/users/:id/delete", pages.delete_user);
-admin.post("/tokens/:id/delete", pages.delete_token);
-admin.post("/ips/:id/delete", pages.delete_ip);
+const g = pages.guarded;
+admin.post("/settings", g(pages.save_settings));
+admin.post("/applications/:id/approve", g(pages.approve_application));
+admin.post("/applications/:id/reject", g(pages.reject_application));
+admin.post("/users", g(pages.create_user));
+admin.post("/users/:id/password", g(pages.set_password));
+admin.post("/users/:id/reset-mail", g(pages.reset_mail));
+admin.post("/users/:id/email", g(pages.set_email));
+admin.post("/users/:id/rename", g(pages.rename_user));
+admin.post("/users/:id/admin", g(pages.set_admin));
+admin.post("/users/:id/signout", g(pages.sign_out_user));
+admin.post("/users/:id/delete", g(pages.delete_user));
+admin.post("/tokens/:id/delete", g(pages.delete_token));
+admin.post("/ips/:id/delete", g(pages.delete_ip));
+admin.post("/test-mail", g(pages.test_mail));
 admin.get("/backup", pages.backup);
 app.use("/admin", admin);
 
@@ -212,12 +222,16 @@ function ensure_admin() {
   console.log(" No administrator yet; one was created:");
   console.log(`   user name: ${name}`);
   console.log(`   password:  ${password}`);
-  console.log(" Sign in at /login, then change it on the admin page (/admin/).");
+  console.log(" Sign in at /login, then set your e-mail address and a new password");
+  console.log(" on the admin page (/admin/).");
   console.log("============================================================");
 }
 
 if (require.main === module) {
   ensure_admin();
+  const accounts = require("./accounts");
+  accounts.purge_tokens();
+  setInterval(() => accounts.purge_tokens(), 24 * 3600 * 1000).unref();
   let server;
   if (config.tls && config.tls.cert && config.tls.key) {
     server = https.createServer({

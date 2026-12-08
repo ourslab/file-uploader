@@ -32,9 +32,35 @@ const defaults = {
   max_upload_files: 100,
   max_upload_bytes: 1024 * 1024 * 1024,
   timezone: "Asia/Tokyo",
+  // Public URL of the site, for the links in e-mails (e.g. "https://files.example.com").
+  app_base_url: "",
+  // Mail (SMTP; e.g. Resend: host "smtp.resend.com", user "resend", pass = API key).
+  // Without a host, mails are written to the log instead of being sent.
+  mail: { host: "", port: 587, secure: false, user: "", pass: "", from: "" },
 };
 
+// KEY=VALUE lines of .env at the repository root (same names as upcoming-conferences:
+// SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, MAIL_FROM, APP_BASE_URL).
+function load_dotenv() {
+  let file = path.join(ROOT, ".env");
+  if (!fs.existsSync(file)) {
+    return;
+  }
+  for (let line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    let m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!m || m[1] in process.env) {
+      continue;
+    }
+    let v = m[2];
+    if (/^(["']).*\1$/.test(v)) {
+      v = v.slice(1, -1);
+    }
+    process.env[m[1]] = v;
+  }
+}
+
 function load() {
+  load_dotenv();
   let file = process.env.FILE_UPLOADER_CONFIG || path.join(ROOT, "config.json");
   let user = {};
   if (fs.existsSync(file)) {
@@ -45,6 +71,16 @@ function load() {
   if (process.env.HOST) config.host = process.env.HOST;
   if (process.env.DB_PATH) config.db_path = process.env.DB_PATH;
   if (process.env.STORAGE_DIR) config.storage_dir = process.env.STORAGE_DIR;
+  config.mail = Object.assign({}, defaults.mail, user.mail || {});
+  let env = process.env;
+  if (env.SMTP_HOST !== undefined) config.mail.host = env.SMTP_HOST;
+  if (env.SMTP_PORT) config.mail.port = parseInt(env.SMTP_PORT, 10);
+  if (env.SMTP_SECURE !== undefined) config.mail.secure = env.SMTP_SECURE === "true";
+  if (env.SMTP_USER !== undefined) config.mail.user = env.SMTP_USER;
+  if (env.SMTP_PASS !== undefined) config.mail.pass = env.SMTP_PASS;
+  if (env.MAIL_FROM) config.mail.from = env.MAIL_FROM;
+  if (env.APP_BASE_URL) config.app_base_url = env.APP_BASE_URL;
+  config.app_base_url = String(config.app_base_url || "").replace(/\/+$/, "");
   config.root = ROOT;
   config.db_path = path.resolve(ROOT, config.db_path);
   config.storage_dir = path.resolve(ROOT, config.storage_dir);

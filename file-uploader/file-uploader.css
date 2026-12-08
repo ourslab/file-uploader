@@ -1423,6 +1423,17 @@ svg {
   min-height: 0;
   margin: 0;
 }
+.profile-links {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.profile-links:empty {
+  display: none;
+}
+.profile-links a {
+  color: var(--accent-text);
+}
 .profile-actions {
   display: flex;
   justify-content: flex-end;

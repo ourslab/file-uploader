@@ -79,15 +79,46 @@ ensure_column("Users", "password_hash", "TEXT DEFAULT NULL");
 ensure_column("Users", "is_admin", "INTEGER NOT NULL DEFAULT 0");
 ensure_column("Users", "created_at", "TEXT DEFAULT NULL");
 ensure_column("Users", "last_login", "TEXT DEFAULT NULL");
+// Required for new accounts (applications, admin); used for password resets.
+ensure_column("Users", "email", "TEXT DEFAULT NULL");
 // 1 when the browser signed in with a password (needed for admin rights, and for
 // anything in the "password" authentication mode).
 ensure_column("UserTokens", "authenticated", "INTEGER NOT NULL DEFAULT 0");
 ensure_column("SentFiles", "hidden_at", "TEXT DEFAULT NULL");
 
+// Account applications (/signup): an administrator approves or rejects them.
+db.exec(`
+CREATE TABLE IF NOT EXISTS Applications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  message TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT DEFAULT (datetime('now', 'localtime')),
+  ip TEXT,
+  reviewed_at TEXT,
+  reviewed_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS Applications_status ON Applications(status);
+-- One-time links sent by mail: "reset" (forgot password) or "invite" (set the first
+-- password of an account made by an administrator). Only a hash of the token is kept.
+CREATE TABLE IF NOT EXISTS PasswordTokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_id INTEGER NOT NULL,
+  purpose TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now', 'localtime')),
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+`);
+db.prepare("DELETE FROM ServerConfig WHERE name = 'allow_signup'").run();
+
 // Run-time settings (admin page). name -> [default, description, type]
 const SETTINGS = {
   auth_mode: ["ip", "How users are identified: \"ip\" = by IP address + browser token (anyone can pick a name), \"password\" = user name and password login", "select:ip,password"],
-  allow_signup: ["0", "Password mode: anyone may create an account on the login page", "bool"],
+  allow_applications: ["1", "Anyone may apply for an account (/signup); an administrator approves it. Off: only administrators create accounts", "bool"],
   public_mode: ["0", "Public mode: everybody sees the public background and nobody is asked for a name", "bool"],
   debug: ["0", "Maintenance mode: only administrators can use the site", "bool"],
   https_only: ["0", "Redirect HTTP to HTTPS", "bool"],

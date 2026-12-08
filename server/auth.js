@@ -5,7 +5,8 @@
 //   2. Without one: the user name last used from this IP address. The browser's token
 //      is then bound to that name, so it keeps it even when others share the address.
 //   3. Neither: treated as "public" internally, and asked to set a name (unset).
-//   Anyone can pick any name. Signing in with a password is only needed for admin rights.
+//   Anyone can pick the name of a user without a password. Users with a password (all
+//   accounts made since e-mail addresses are required) sign in once per browser.
 //
 // "password": the browser token must have been signed in with a user name and password
 //   (/login). Everything else asks to sign in.
@@ -124,7 +125,10 @@ function identify(req, res) {
   let auth = { mode, ip, token_hash: hash, user_id: -1, user_name: "public", user_unset: true, authenticated: false, admin: false, user: null };
   let row = token_row(hash);
   let user = row ? user_by_id(row.user_id) : null;
-  if (row && user && (mode == "ip" || row.authenticated)) {
+  // A user with a password is only this browser's user after signing in as them,
+  // in both modes (in the "ip" mode, users without a password are known by name).
+  let ok = row && user && (row.authenticated || (mode == "ip" && !user.password_hash));
+  if (ok) {
     auth.user = user;
     auth.authenticated = !!row.authenticated;
     db.prepare("UPDATE UserTokens SET last_used = datetime('now', 'localtime'), last_ip = ? WHERE id = ?").run(ip, row.id);
@@ -134,7 +138,7 @@ function identify(req, res) {
   } else if (mode == "ip") {
     let by_ip = db.prepare("SELECT user_id FROM IP WHERE addr = ?").get(ip);
     let u = by_ip ? user_by_id(by_ip.user_id) : null;
-    if (u) {
+    if (u && !u.password_hash) {
       auth.user = u;
       token_bind(hash, u.id, ip, 0);
     }

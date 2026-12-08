@@ -6,6 +6,7 @@ const path = require("path");
 const config = require("./config");
 const { db, setting, setting_int } = require("./db");
 const auth = require("./auth");
+const accounts = require("./accounts");
 const U = require("./util");
 const C = require("./conversions");
 const { h, safe_str, unsafe_str, plural_files, parse_ids, ext_of, stem_of, dirname_of } = U;
@@ -101,7 +102,10 @@ function process_user_name(c) {
     return;
   }
   if (!existing) {
-    db.prepare("INSERT INTO Users (name, created_at) VALUES (?, datetime('now', 'localtime'))").run(new_name);
+    // Accounts are made by administrators or by an approved application (/signup).
+    c.warn.push(`There is no user named ${new_name}. Choose an existing user, or apply for an account: <a href="/signup">/signup</a>`);
+    for (let k of ["name", "year", "month", "day", "favorite"]) delete c.body[`birthday-${k}`];
+    return;
   } else if (new_name != a.user_name) {
     // Switching to an existing user: their birthday and favorite stay as they are,
     // whatever the form sent along.
@@ -123,6 +127,29 @@ function process_user_name(c) {
     if (changed) {
       c.msg.push(`This browser now uses the name ${a.user_name}.`);
     }
+  }
+}
+// The e-mail address of a signed-in user (profile dialog). Only after a password
+// sign-in: the address is where password reset links go.
+function process_user_email(c) {
+  if (!has(c.body, "user-email") || !c.auth.user) {
+    return;
+  }
+  if (!c.auth.authenticated) {
+    c.warn.push("Sign in with your password to change the e-mail address.");
+    return;
+  }
+  let email = accounts.normalize_email(c.body["user-email"]);
+  if (email === (c.auth.user.email || "")) {
+    return;
+  }
+  try {
+    accounts.set_email(c.auth.user.id, email);
+    c.auth.user.email = email;
+    c.msg.push(`Your e-mail address is now ${email}.`);
+  } catch (e) {
+    if (!e.status) throw e;
+    c.warn.push(e.message);
   }
 }
 function load_birthday(c) {
@@ -977,6 +1004,7 @@ async function handle(req, res) {
   let a = c.auth;
   try {
     process_user_name(c);
+    process_user_email(c);
     load_birthday(c);
     if (!("ajax" in c.query) && !a.user_unset) {
       c.msg.unshift(`Welcome ${a.user_name}` + (c.admin ? " [admin]" : ""));
@@ -1069,14 +1097,24 @@ async function handle(req, res) {
       favorite: unsafe_str(b.favorite),
       names: [],
       locked: a.mode == "password",
+      // Signed in with a password: the e-mail address can be changed (and is asked for).
+      signed_in: a.authenticated,
+      email: a.authenticated ? (a.user.email || "") : "",
+      // Users that need a password sign-in, and where to apply for a new account.
+      protected: [],
+      apply_url: setting("allow_applications") == "1" ? "/signup" : "",
     };
     if (a.mode == "ip") {
-      profile.names = db.prepare("SELECT DISTINCT name FROM Users WHERE name != 'public' ORDER BY name").all().map(r => unsafe_str(r.name));
+      let rows = db.prepare("SELECT DISTINCT name, password_hash IS NOT NULL AS protected FROM Users WHERE name != 'public' ORDER BY name").all();
+      profile.names = rows.map(r => unsafe_str(r.name));
+      profile.protected = rows.filter(r => r.protected).map(r => unsafe_str(r.name));
     }
     js_init += `profile = ${U.js(profile)};`;
     if (!c.public_mode) {
       if (a.user_unset) {
         js_onload += "open_profile({ auto: true });";
+      } else if (a.authenticated && !a.user.email) {
+        js_onload += "open_profile({ auto: true, focus: \"email\" });";
       } else if (a.user_name != "public" && profile.birthday == "") {
         js_onload += "open_profile({ auto: true, focus: \"birthday\" });";
       }

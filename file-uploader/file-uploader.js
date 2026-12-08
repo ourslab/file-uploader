@@ -1192,8 +1192,9 @@ function print_img(img_url) {
   }
 }
 // ---- Profile dialog: user name, birthday and favorite ----
-// profile (set by the server): { name, unset, birthday: "yyyy-mm-dd" or "", favorite, names, locked }
-let profile = { name: "", unset: true, birthday: "", favorite: "", names: [], locked: false };
+// profile (set by the server): { name, unset, birthday: "yyyy-mm-dd" or "", favorite, names, locked,
+//   signed_in, email, protected (names that need a password sign-in), apply_url }
+let profile = { name: "", unset: true, birthday: "", favorite: "", names: [], locked: false, signed_in: false, email: "", protected: [], apply_url: "" };
 function decode_html(s) {
   let t = document.createElement("textarea");
   t.innerHTML = s || "";
@@ -1211,7 +1212,7 @@ function pad_date(date) {
 // opts.auto: opened by the page itself; "Later" then keeps it closed for this session.
 function open_profile(opts={}) {
   let mode = opts.mode || "profile";
-  let auto_key = `profile_later:${profile.unset ? "name" : "birthday"}`;
+  let auto_key = `profile_later:${profile.unset ? "name" : opts.focus == "email" ? "email" : "birthday"}`;
   if (opts.auto) {
     try {
       if (sessionStorage.getItem(auto_key)) {
@@ -1227,10 +1228,13 @@ function open_profile(opts={}) {
   let title, lead;
   if (first) {
     title = "はじめまして！";
-    lead = "このブラウザで使う名前を教えてください。名前はアップロードしたファイルのタグにもなります。";
+    lead = "このブラウザで使うユーザを選んでください。名前はアップロードしたファイルのタグにもなります。" + (profile.apply_url ? "アカウントがない場合は申請してください。" : "アカウントがない場合は管理者に作成を依頼してください。");
   } else if (mode == "profile") {
     title = "プロフィール";
-    lead = profile.locked ? "誕生日と好きなものを編集します。名前は管理者が変更できます。" : "名前を変えると、このブラウザだけが新しい名前に切り替わります。ほかのブラウザはそのままです。";
+    lead = profile.locked ? "誕生日と好きなものを編集します。名前は管理者が変更できます。" : "名前を変えると、このブラウザだけがそのユーザに切り替わります。ほかのブラウザはそのままです。";
+    if (opts.focus == "email") {
+      lead = "パスワードを忘れたときの再設定に使うメールアドレスを登録してください。";
+    }
   } else if (name) {
     title = `${name} さんの誕生日`;
     lead = "誕生日と好きなものを編集します。";
@@ -1253,7 +1257,12 @@ function open_profile(opts={}) {
         <span class="profile-label">名前 <em>必須</em></span>
         <input name="name" type="text" maxlength="64" autocomplete="nickname" list="profile-names" placeholder="例: sato" required>
         <datalist id="profile-names"></datalist>
-        <span class="profile-hint">スペースは _ になります。すでにある名前を選ぶと、その人として使えます。</span>
+        <span class="profile-hint">登録済みのユーザから選びます。パスワードのあるユーザはログインが必要です。</span>
+      </label>
+      <label class="profile-field profile-email">
+        <span class="profile-label">メールアドレス <em>必須</em></span>
+        <input name="email" type="email" maxlength="254" autocomplete="email" placeholder="例: sato@example.com">
+        <span class="profile-hint">パスワードの再設定に使います。</span>
       </label>
       <label class="profile-field">
         <span class="profile-label">誕生日</span>
@@ -1264,6 +1273,7 @@ function open_profile(opts={}) {
         <input name="favorite" type="text" maxlength="100" placeholder="例: コーヒー、猫、ラーメン">
       </label>
       <p class="profile-error" role="alert"></p>
+      <p class="profile-links"></p>
       <div class="profile-actions">
         <button type="button" class="btn profile-later"></button>
         <button type="submit" class="btn btn-primary">保存</button>
@@ -1283,6 +1293,23 @@ function open_profile(opts={}) {
   f.name.value = name;
   f.birthday.value = birthday;
   f.favorite.value = favorite;
+  let with_email = mode == "profile" && profile.signed_in;
+  // (display, not hidden: .profile-field sets its own display)
+  dialog.querySelector(".profile-email").style.display = with_email ? "" : "none";
+  f.email.value = profile.email || "";
+  // Links under the form: sign in, apply for an account.
+  let links = dialog.querySelector(".profile-links");
+  let add_link = (href, text) => {
+    let a = document.createElement("a");
+    a.href = href;
+    a.textContent = text;
+    if (links.childNodes.length) links.append(" · ");
+    links.appendChild(a);
+  };
+  if (mode == "profile" && !profile.locked && !profile.signed_in) {
+    add_link("/login?next=" + encodeURIComponent(location.pathname + location.search), "パスワードでログイン");
+    if (profile.apply_url) add_link(profile.apply_url, "アカウントを申請");
+  }
   // Password login mode: the name is the account's (renamed on the admin page).
   if ((mode == "birthday" && name) || (mode == "profile" && profile.locked)) {
     f.name.readOnly = true;
@@ -1356,6 +1383,22 @@ function open_profile(opts={}) {
       f.name.focus();
       return;
     }
+    if (mode == "profile" && !profile.locked && !profile.names.map(norm).includes(norm(n))) {
+      error.textContent = `ユーザ「${norm(n)}」は登録されていません。` + (profile.apply_url ? "下の「アカウントを申請」から申請してください。" : "管理者にアカウントの作成を依頼してください。");
+      f.name.focus();
+      return;
+    }
+    // A user with a password: sign in as them instead.
+    if (mode == "profile" && norm(n) != norm(profile.name) && (profile.protected || []).map(norm).includes(norm(n))) {
+      location.href = "/login?name=" + encodeURIComponent(norm(n)) + "&next=" + encodeURIComponent(location.pathname + location.search);
+      return;
+    }
+    let email = f.email.value.trim();
+    if (with_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      error.textContent = "メールアドレスを正しく入力してください。";
+      f.email.focus();
+      return;
+    }
     let date = f.birthday.value;
     if (!date && f.favorite.value.trim()) {
       error.textContent = "好きなものを保存するには、誕生日も入力してください。";
@@ -1365,6 +1408,9 @@ function open_profile(opts={}) {
     let post = create_form();
     if (mode == "profile") {
       post.appendChild(create_form_input("user-name", n));
+      if (with_email && !switching()) {
+        post.appendChild(create_form_input("user-email", email));
+      }
     }
     if (date && !switching()) {
       let [y, m, d] = date.split("-").map(v => parseInt(v, 10));
@@ -1379,7 +1425,7 @@ function open_profile(opts={}) {
   });
   document.body.appendChild(dialog);
   requestAnimationFrame(() => requestAnimationFrame(() => dialog.classList.add("is-visible")));
-  let focus = opts.focus == "birthday" ? f.birthday : (f.name.readOnly ? f.birthday : f.name);
+  let focus = opts.focus == "email" && with_email ? f.email : opts.focus == "birthday" ? f.birthday : (f.name.readOnly ? f.birthday : f.name);
   focus.focus({ preventScroll: true });
 }
 function close_profile() {

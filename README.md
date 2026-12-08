@@ -14,13 +14,15 @@ Node.js（Express）+ SQLite で動き、pm2 で常駐させます。
 ```sh
 npm install
 cp config.example.json config.json   # 必要なら編集（ポート、保存先など）
+cp .env.example .env                 # メール（Resend）とサイトの URL
 pm2 start ecosystem.config.js
 pm2 save && pm2 startup              # OS 起動時に自動起動
 pm2 logs file-uploader               # 初回起動時の管理者パスワードがここに出ます
 ```
 
 初回起動時、管理者がいなければ `admin` ユーザが作られ、パスワードがログに表示されます。
-`/login` でログインし、管理者ページ `/admin/` でパスワードを変更してください。
+`/login` でログインし、管理者ページ `/admin/` で自分のメールアドレスを登録し、パスワードを変更してください
+（メールアドレスはアカウント申請の通知とパスワードの再設定に使います）。
 
 ### config.json
 
@@ -35,16 +37,49 @@ pm2 logs file-uploader               # 初回起動時の管理者パスワー�
 | `http_redirect_port` | `null` | `tls` 使用時、このポートの HTTP を HTTPS にリダイレクト（例: 80） |
 | `max_upload_files` / `max_upload_bytes` | `100` / 1 GiB | 1 リクエストあたりの上限（ブラウザが大きなアップロードを分割します） |
 
+## メール（Resend）
+
+アカウント申請の通知・承認／却下のお知らせ・パスワード再設定のリンクをメールで送ります。
+upcoming-conferences と同じく nodemailer で Resend の SMTP を使います。`.env`（または環境変数）に設定します。
+
+| 変数 | 例 | 内容 |
+| --- | --- | --- |
+| `APP_BASE_URL` | `https://files.example.com` | メール内のリンクに使うサイトの URL（公開時は必ず設定） |
+| `SMTP_HOST` | `smtp.resend.com` | 空ならメールは送らずログ（`pm2 logs`）に出力 |
+| `SMTP_PORT` / `SMTP_SECURE` | `587` / `false` | |
+| `SMTP_USER` / `SMTP_PASS` | `resend` / Resend の API キー | |
+| `MAIL_FROM` | `no-reply@example.com` | Resend で認証したドメインのアドレス |
+
+設定後、管理者ページの **System → Send test mail** で送信を確認できます。
+
+## アカウント
+
+アカウントを作れるのは次の 2 通りだけです。どちらもメールアドレスが必須です。
+
+- **申請と承認**: `/signup` でユーザ名・メールアドレス・パスワードを入力して申請 →
+  メールアドレスのある管理者に通知 → 管理者ページの **Account applications** で承認（アカウント作成・本人に通知）か却下。
+  申請の受付は設定 `allow_applications` でオフにできます。
+- **管理者が作成**: 管理者ページの **Users** で名前とメールアドレスを入力。パスワードを空にすると、
+  本人にパスワード設定用のリンク（72 時間有効）がメールで届きます。
+
+パスワードを忘れたときは、ログイン画面の「パスワードを忘れた場合」（`/forgot`）からメールアドレスかユーザ名を入力すると、
+登録メールアドレスに再設定用のリンク（1 時間有効・1 回限り）が届きます。パスワードを変えると、ほかのブラウザのログインは解除されます。
+管理者は Users の **Reset mail** で再設定メールを送ることもできます。
+
+PHP 版から引き継いだユーザにはメールアドレスがありません。管理者が Users の **Email** で登録するか、
+本人がパスワードでログインするとプロフィール画面で登録を求められます。
+
 ## ログイン方式
 
 管理者ページの **Server settings → `auth_mode`** で切り替えます（即時反映）。
 
 - `ip`（既定・従来どおり）: IP アドレス＋ブラウザ識別子（Cookie）でユーザを判別します。
-  名前を入力するだけで使え、ログインは管理者権限を得るときだけ必要です。
-  パスワードを設定したユーザには、ログインしない限り切り替えられません。
+  パスワードのない（PHP 版から引き継いだ）ユーザは名前を選ぶだけで使えます。
+  パスワードのあるユーザは、ブラウザごとに一度ログインが必要です（その後は Cookie で覚えます）。
+  新しい名前を入力してユーザを作ることはできません（申請か管理者の作成のみ）。
 - `password`: ユーザ名とパスワードでのログインが必須になります（アップロードされたファイルの取得も含む）。
-  ユーザは管理者ページで作成します。`allow_signup` をオンにするとログイン画面から誰でも登録できます。
-  切り替える前に、ログインが必要なユーザにパスワードを設定してください。
+  ユーザ名の代わりにメールアドレスでもログインできます。
+  切り替える前に、ログインが必要なユーザにパスワードを設定するか、Reset mail で設定してもらってください。
 
 ## 管理者ページ（`/admin/`）
 
@@ -52,10 +87,12 @@ phpMyAdmin の代わりです。
 
 - **Server settings**: ログイン方式、メンテナンスモード（`debug`）、HTTPS / ドメインへのリダイレクト、
   1 ページのファイル数、自動更新間隔、ゴミ箱の保存日数など（旧 `ServerConfig` テーブル）
-- **Users**: ユーザの追加、パスワードの設定・削除、名前の変更（タグ・ファイル・誕生日も移動）、
+- **Account applications**: アカウント申請の承認・却下（本人にメールで通知）
+- **Users**: ユーザの追加（メール必須、パスワード未設定なら設定リンクをメール）、メールアドレスの変更、
+  パスワード再設定メールの送信、パスワードの設定・削除、名前の変更（タグ・ファイル・誕生日も移動）、
   管理者権限の付与、全ブラウザのログアウト、削除
 - **Browsers**: ブラウザ（Cookie）と IP アドレスの対応の確認・削除
-- **System**: データベースのバックアップのダウンロード
+- **System**: メール設定の確認とテスト送信、データベースのバックアップのダウンロード
 
 管理者ページに入れなくなったときはコマンドラインで操作できます。
 
@@ -63,6 +100,8 @@ phpMyAdmin の代わりです。
 npm run admin -- list-users
 npm run admin -- set-password admin            # パスワードを再発行
 npm run admin -- make-admin <name>
+npm run admin -- set-email <name> <email>
+npm run admin -- create-user <name> <email> [password] [--admin]
 npm run admin -- set auth_mode ip              # ログイン方式を戻す
 npm run admin -- get                           # 設定の一覧
 ```
@@ -124,7 +163,9 @@ server/conversions.js  ファイル変換と TeX のコンパイル（tex2pdf.sh
 server/editor.js       LaTeX エディタ（/latex-editor/）
 server/slack.js        Slack アーカイブ（/slack-archiver/）
 server/auth.js         ユーザの判別（IP＋ブラウザ / パスワード）
-server/pages.js        ログイン画面と管理者ページ（/login, /admin/）
+server/pages.js        ログイン・申請・パスワード再設定の画面と管理者ページ（/login, /signup, /forgot, /reset, /admin/）
+server/accounts.js     アカウント申請、管理者による作成、メールアドレス、再設定リンク
+server/mail.js         メール送信（nodemailer + Resend の SMTP）
 server/db.js           SQLite のテーブルと設定
 server/cli.js          コマンドラインの管理ツール
 scripts/import-mysql.js  MySQL（PHP 版）からの移行

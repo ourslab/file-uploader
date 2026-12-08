@@ -3,7 +3,8 @@
 // of the admin page). Run from the repository root:
 //
 //   npm run admin -- list-users
-//   npm run admin -- create-user <name> [password] [--admin]
+//   npm run admin -- create-user <name> <email> [password] [--admin]
+//   npm run admin -- set-email <name> <email>
 //   npm run admin -- set-password <name> [password]     (random when omitted)
 //   npm run admin -- make-admin <name> | remove-admin <name>
 //   npm run admin -- get [setting]
@@ -12,12 +13,14 @@
 const crypto = require("crypto");
 const { db, setting, set_setting, SETTINGS } = require("./db");
 const auth = require("./auth");
+const accounts = require("./accounts");
 const { safe_str, unsafe_str } = require("./util");
 
 function usage() {
   console.log(`usage: node server/cli.js <command>
   list-users
-  create-user <name> [password] [--admin]
+  create-user <name> <email> [password] [--admin]
+  set-email <name> <email>
   set-password <name> [password]
   make-admin <name>
   remove-admin <name>
@@ -44,16 +47,25 @@ switch (cmd) {
     }
     break;
   case "create-user": {
-    if (!args[0]) usage();
-    let name = safe_str(args[0].trim());
-    if (auth.user_by_name(name)) {
-      console.error("The user already exists.");
+    if (args.length < 2) usage();
+    try {
+      let u = accounts.create_user({ name: args[0], email: args[1], password: args[2] || "", is_admin: flags.includes("--admin") });
+      console.log(`Created ${unsafe_str(u.name)} <${u.email}>${u.password_hash ? "" : " without a password (send a reset mail from the admin page)"}.`);
+    } catch (e) {
+      console.error(e.message);
       process.exit(1);
     }
-    let pw = args[1] || "";
-    db.prepare("INSERT INTO Users (name, password_hash, is_admin, created_at) VALUES (?, ?, ?, datetime('now', 'localtime'))")
-      .run(name, pw ? auth.hash_password(pw) : null, flags.includes("--admin") ? 1 : 0);
-    console.log(`Created ${unsafe_str(name)}.`);
+    break;
+  }
+  case "set-email": {
+    if (args.length < 2) usage();
+    let u = find(args[0]);
+    try {
+      console.log(`${unsafe_str(u.name)}: ${accounts.set_email(u.id, args[1])}`);
+    } catch (e) {
+      console.error(e.message);
+      process.exit(1);
+    }
     break;
   }
   case "set-password": {
