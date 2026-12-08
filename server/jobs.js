@@ -1,7 +1,7 @@
 // Long jobs that outlive a request: saving a video or an image from a URL (YouTube and
-// the other sites yt-dlp knows, or a direct link), and converting an uploaded video.
-// They run tools/ffmpeg-video and tools/ffmpeg-image (ffmpeg, yt-dlp and curl in a
-// bubblewrap sandbox), one or a few at a time (config.max_jobs), the others wait.
+// the other sites yt-dlp knows, or a direct link), converting an uploaded video and
+// making a slideshow of the images of an upload. They run tools/ffmpeg-video,
+// ffmpeg-image and ffmpeg-slideshow (ffmpeg, yt-dlp and curl in a bubblewrap sandbox), one or a few at a time (config.max_jobs), the others wait.
 //
 // The browser polls GET /file-uploader/jobs?api=1 for the state of its user's jobs:
 // the phase (fetch / download / encode / finish), how far it is, the speed and an
@@ -13,7 +13,7 @@ const path = require("path");
 const readline = require("readline");
 const { spawn, execFile } = require("child_process");
 const config = require("./config");
-const { db } = require("./db");
+const { db, setting } = require("./db");
 const U = require("./util");
 const C = require("./conversions");
 
@@ -26,12 +26,22 @@ const PHASES = {
   "url-video": [["fetch", 0.03], ["download", 0.22], ["encode", 0.72], ["finish", 0.03]],
   "url-image": [["download", 0.9], ["finish", 0.1]],
   "video": [["encode", 0.97], ["finish", 0.03]],
+  "slideshow": [["encode", 0.97], ["finish", 0.03]],
 };
+// Slideshow choices: seconds per picture and the transitions.
+const SLIDE_SECONDS = [2, 3, 4, 5, 7, 10];
+const SLIDE_TRANSITIONS = ["random", "fade", "none"];
+// Jobs on an uploaded file (source = its id), not on a URL.
+const FILE_KINDS = ["video", "slideshow"];
 const LOG_LINES = 80;
 
 // Running jobs: id -> { child, state, log, canceled, dirty }
 const live = new Map();
 
+// What conversions.js needs of the uploader's settings (which files are images).
+function uploader_config() {
+  return { img_exts: setting("image_extensions").split(":").filter(Boolean), image_size_limit_mb: 0 };
+}
 function job_env() {
   let env = Object.assign({}, process.env);
   if (config.yt_dlp_dir) {
@@ -141,7 +151,7 @@ function view(row) {
     id: row.id,
     kind: row.kind,
     status: row.status,
-    source: row.kind == "video" ? options.name || "" : row.source,
+    source: FILE_KINDS.includes(row.kind) ? options.name || "" : row.source,
     title: state.title || options.name || "",
     phases: phase_list(row.kind),
     state,
@@ -303,7 +313,8 @@ async function prepare(row) {
     fs.mkdirSync(work, { recursive: true });
     return { cwd: work, dir, dst_dir, code, out: null, work, args: [path.join(TOOLS, "ffmpeg-image"), "--input-file", row.source] };
   }
-  // "video": an uploaded file, converted next to it.
+  // "video": an uploaded file, converted next to it; "slideshow": the images of its
+  // upload (and its music), made into slideshow.mp4 of the upload.
   let data = db.prepare("SELECT * FROM SentFiles WHERE id = ?").get(parseInt(row.source, 10));
   if (!data || !C.is_file(C.abs_storage(data.path))) {
     fail("The source file is missing.");
@@ -311,6 +322,23 @@ async function prepare(row) {
   let dst_dir = C.upload_root_of(data);
   let dir = C.abs_storage(dst_dir);
   let out = `.job-${row.id}.mp4`;
+  if (row.kind == "slideshow") {
+    let { images, audio } = C.slideshow_sources(uploader_config(), data);
+    images = images.filter(d => C.is_file(C.abs_storage(d.path)));
+    if (images.length == 0) {
+      fail("The images are missing.");
+    }
+    let args = [path.join(TOOLS, "ffmpeg-slideshow"), "--events", "--preset", "medium",
+      "--duration", String(o.seconds), "--transition", o.transition];
+    for (let d of images.slice(0, C.SLIDESHOW_MAX)) {
+      args.push("--input-file", C.abs_storage(d.path));
+    }
+    if (audio && C.is_file(C.abs_storage(audio.path))) {
+      args.push("--audio", C.abs_storage(audio.path));
+    }
+    args.push("--output-file", path.join(dir, out));
+    return { cwd: dir, dir, dst_dir, code: data.code, out, data, args };
+  }
   return {
     cwd: dir, dir, dst_dir, code: data.code, out, data,
     args: [path.join(TOOLS, "ffmpeg-video"), "--input-file", C.abs_storage(data.path), "--events",
@@ -415,10 +443,14 @@ async function publish(row, entry, plan) {
     C.register_output(plan.dir, plan.dst_dir, name, plan.code, row.tag);
     return db.prepare("SELECT id FROM SentFiles WHERE name = ? AND code = ? AND tag = ?").get(name, plan.code, row.tag).id;
   }
-  // video: <name>.h265.mp4 next to the source (replacing an earlier one).
-  let src = plan.data.name;
-  let folder = U.dirname_of(src) == "." ? "" : U.dirname_of(src) + "/";
-  let name = `${folder}${U.stem_of(src)}.h265.mp4`;
+  // video: <name>.h265.mp4 next to the source; slideshow: slideshow.mp4 of the upload
+  // (each replacing an earlier one).
+  let name = "slideshow.mp4";
+  if (row.kind == "video") {
+    let src = plan.data.name;
+    let folder = U.dirname_of(src) == "." ? "" : U.dirname_of(src) + "/";
+    name = `${folder}${U.stem_of(src)}.h265.mp4`;
+  }
   fs.renameSync(path.join(plan.dir, plan.out), path.join(plan.dir, name));
   C.register_output(plan.dir, plan.dst_dir, name, plan.code, plan.data.tag);
   return db.prepare("SELECT id FROM SentFiles WHERE name = ? AND code = ? AND tag = ?").get(name, plan.code, plan.data.tag).id;
@@ -535,6 +567,27 @@ async function create(req, res) {
       source = String(data.id);
       tag = data.tag;
       options.name = U.unsafe_str(data.name);
+    } else if (kind == "slideshow") {
+      let data = db.prepare("SELECT * FROM SentFiles WHERE id = ? AND stt = 1").get(parseInt(b.file, 10) || 0);
+      let images = data ? C.slideshow_sources(uploader_config(), data).images : [];
+      if (!data || !images.some(d => d.id == data.id)) {
+        fail("The image is not found.", 404);
+      }
+      if (images.length < 2) {
+        fail("スライドショーには 2 枚以上の画像が必要です。");
+      }
+      if (images.length > C.SLIDESHOW_MAX) {
+        fail(`スライドショーにできるのは ${C.SLIDESHOW_MAX} 枚までです（${images.length} 枚あります）。`);
+      }
+      let seconds = parseInt(b.seconds, 10);
+      options.seconds = SLIDE_SECONDS.includes(seconds) ? seconds : 4;
+      options.transition = SLIDE_TRANSITIONS.includes(String(b.transition)) ? String(b.transition) : "random";
+      delete options.quality;
+      delete options.start;
+      delete options.end;
+      source = String(data.id);
+      tag = data.tag;
+      options.name = `${images.length} 枚の画像`;
     } else {
       let url = String(b.url || "").trim();
       let parsed;

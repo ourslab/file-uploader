@@ -1695,14 +1695,20 @@ body.moving-files .drop-tag {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.job-video-options {
+.job-video-options,
+.job-slide-options {
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
-.job-video-options[hidden] {
+.job-video-options[hidden],
+.job-slide-options[hidden] {
   display: none;
+}
+.job-sub-label {
+  display: block;
+  margin-bottom: 6px;
 }
 .job-choice {
   display: flex;

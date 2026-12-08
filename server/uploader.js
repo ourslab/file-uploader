@@ -802,7 +802,13 @@ function show_convert_menu(c, data) {
   for (let [id, conv] of Object.entries(conversions)) {
     if (conv.job) {
       // Runs in the background with a progress bar (jobs.js).
-      o += `<button type="button" onclick="open_job_dialog({ kind: 'video', file: ${data.id}, name: ${h(U.js(unsafe_str(data.name)))} }, this)">${conv.label}<small>runs in the background · may take long</small></button>`;
+      let opts = { kind: conv.job, file: data.id, name: unsafe_str(data.name) };
+      if (conv.job == "slideshow") {
+        let { images, audio } = C.slideshow_sources(c, data);
+        opts.count = images.length;
+        opts.audio = audio ? unsafe_str(audio.name) : "";
+      }
+      o += `<button type="button" onclick="open_job_dialog(${h(JSON.stringify(opts))}, this)">${conv.label}<small>runs in the background${conv.group ? " · uses every image of this upload" : " · may take long"}</small></button>`;
       continue;
     }
     let hint = conv.group ? "<small>uses every matching file of this upload</small>" : "";

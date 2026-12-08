@@ -1760,8 +1760,8 @@ window.addEventListener("load", function() {
 // usually takes, with the time left, the speed and, for long encodings, the position in
 // the video. The jobs go on when the page is closed; their state is there on return.
 const JOB_PHASES = { fetch: "情報を取得", download: "ダウンロード", encode: "変換", finish: "保存" };
-const JOB_KINDS = { "url-video": "動画を保存", "url-image": "画像を保存", "video": "MP4 (H.265) に変換" };
-const JOB_NOUNS = { "url-video": "動画の保存", "url-image": "画像の保存", "video": "MP4 への変換" };
+const JOB_KINDS = { "url-video": "動画を保存", "url-image": "画像を保存", "video": "MP4 (H.265) に変換", "slideshow": "スライドショーを作成" };
+const JOB_NOUNS = { "url-video": "動画の保存", "url-image": "画像の保存", "video": "MP4 への変換", "slideshow": "スライドショーの作成" };
 let jobs_timer = null;
 let jobs_known = new Map();   // id -> last status (to notice when one ends)
 let jobs_base_title = null;
@@ -2060,16 +2060,19 @@ function open_job_dialog(opts = {}, button = null) {
   let menu = button ? button.closest("details") : null;
   if (menu) menu.open = false;
   close_job_dialog();
-  let for_file = opts.kind == "video";
+  let slide = opts.kind == "slideshow";
+  let for_file = opts.kind == "video" || slide;
   let dialog = document.createElement("div");
   dialog.id = "job-dialog";
   dialog.innerHTML = `
     <form class="profile-card job-card" novalidate>
       <div class="profile-hero job-hero">
-        <div class="job-hero-icon" aria-hidden="true">${for_file ? "🎞" : "⤓"}</div>
+        <div class="job-hero-icon" aria-hidden="true">${slide ? "🖼" : for_file ? "🎞" : "⤓"}</div>
         <div>
-          <h2 class="profile-title">${for_file ? "MP4 (H.265) に変換" : "URL から保存"}</h2>
-          <p class="profile-lead">${for_file
+          <h2 class="profile-title">${slide ? "スライドショーを作成" : for_file ? "MP4 (H.265) に変換" : "URL から保存"}</h2>
+          <p class="profile-lead">${slide
+            ? "このアップロードの画像をアップロード順に並べ、切り替え効果を付けた動画（MP4）にします。同じアップロードに音声ファイル（mp3 など）があれば BGM にします。「slideshow.mp4」ができます。"
+            : for_file
             ? "映像と音声だけを H.265 / AAC の MP4 に変換します（メタデータや字幕は含めません）。同じフォルダに「.h265.mp4」ができます。"
             : "YouTube などの動画ページや、動画・画像の URL を入力してください。サーバが取得して変換し、あなたのタグに保存します。"}</p>
         </div>
@@ -2083,6 +2086,19 @@ function open_job_dialog(opts = {}, button = null) {
         <label><input type="radio" name="kind" value="url-video" checked><span>動画</span></label>
         <label><input type="radio" name="kind" value="url-image"><span>画像</span></label>
       </div>`}
+      <fieldset class="job-slide-options" hidden>
+        <legend class="profile-label">1 枚の表示時間</legend>
+        <div class="job-choice job-seconds" role="radiogroup" aria-label="1 枚の表示時間">
+          ${[2, 3, 4, 5, 7, 10].map(n => `<label><input type="radio" name="seconds" value="${n}"${n == 4 ? " checked" : ""}><span>${n} 秒</span></label>`).join("")}
+        </div>
+        <div class="profile-label job-sub-label">切り替え効果</div>
+        <div class="job-choice" role="radiogroup" aria-label="切り替え効果">
+          <label><input type="radio" name="transition" value="random" checked><span>ランダム<small>ワイプ・スライドなど</small></span></label>
+          <label><input type="radio" name="transition" value="fade"><span>フェード<small>落ち着いた感じ</small></span></label>
+          <label><input type="radio" name="transition" value="none"><span>なし<small>パッと切り替え</small></span></label>
+        </div>
+        <p class="job-hint job-slide-length"></p>
+      </fieldset>
       <fieldset class="job-video-options">
         <legend class="profile-label">画質と時間</legend>
         <div class="job-choice job-quality" role="radiogroup" aria-label="画質と時間">
@@ -2103,18 +2119,30 @@ function open_job_dialog(opts = {}, button = null) {
       <p class="profile-error" role="alert"></p>
       <div class="profile-actions">
         <button type="button" class="btn job-cancel">やめる</button>
-        <button type="submit" class="btn btn-primary">${for_file ? "変換を始める" : "保存を始める"}</button>
+        <button type="submit" class="btn btn-primary">${slide ? "作成を始める" : for_file ? "変換を始める" : "保存を始める"}</button>
       </div>
     </form>`;
   document.body.appendChild(dialog);
   let form = dialog.querySelector("form");
-  if (for_file) {
+  if (slide) {
+    dialog.querySelector(".job-file").textContent = `${opts.count || 0} 枚の画像`
+      + (opts.audio ? ` · BGM: ${opts.audio}` : " · BGM なし");
+    let show_length = () => {
+      let sec = parseInt(form.elements.seconds.value, 10) || 4;
+      let fade = form.elements.transition.value == "none" ? 0 : 1;
+      dialog.querySelector(".job-slide-length").textContent =
+        `動画の長さは約 ${fmt_clock((opts.count || 0) * sec + fade)} になります。` + (opts.audio ? "BGM はこの長さで切って、最後をフェードアウトします。" : "");
+    };
+    for (let r of [...form.elements.seconds, ...form.elements.transition]) r.addEventListener("change", show_length);
+    show_length();
+  } else if (for_file) {
     dialog.querySelector(".job-file").textContent = opts.name || "";
   }
   let tools = window.job_tools;
   let update_kind = () => {
-    let kind = for_file ? "video" : form.elements.kind.value;
-    dialog.querySelector(".job-video-options").hidden = kind == "url-image";
+    let kind = for_file ? opts.kind : form.elements.kind.value;
+    dialog.querySelector(".job-video-options").hidden = kind == "url-image" || slide;
+    dialog.querySelector(".job-slide-options").hidden = !slide;
     let error = dialog.querySelector(".profile-error");
     error.textContent = tools && (!tools.ffmpeg || !tools.sandbox || (kind == "url-video" && !tools.yt_dlp))
       ? "このサーバには必要なプログラムがそろっていないため、使えません。" : "";
@@ -2130,7 +2158,7 @@ function open_job_dialog(opts = {}, button = null) {
     e.preventDefault();
     let error = dialog.querySelector(".profile-error");
     let data = new FormData();
-    let kind = for_file ? "video" : form.elements.kind.value;
+    let kind = for_file ? opts.kind : form.elements.kind.value;
     data.append("kind", kind);
     if (for_file) {
       data.append("file", opts.file);
@@ -2143,9 +2171,14 @@ function open_job_dialog(opts = {}, button = null) {
       }
       data.append("url", url);
     }
-    data.append("quality", form.elements.quality.value);
-    data.append("start", form.elements.start.value.trim());
-    data.append("end", form.elements.end.value.trim());
+    if (slide) {
+      data.append("seconds", form.elements.seconds.value);
+      data.append("transition", form.elements.transition.value);
+    } else {
+      data.append("quality", form.elements.quality.value);
+      data.append("start", form.elements.start.value.trim());
+      data.append("end", form.elements.end.value.trim());
+    }
     let submit = form.querySelector("button[type=submit]");
     submit.disabled = true;
     error.textContent = "";
@@ -2173,7 +2206,7 @@ function open_job_dialog(opts = {}, button = null) {
   });
   requestAnimationFrame(() => {
     dialog.classList.add("is-visible");
-    let first = for_file ? form.querySelector("input[name=quality]:checked") : form.elements.url;
+    let first = for_file ? form.querySelector(slide ? "input[name=seconds]:checked" : "input[name=quality]:checked") : form.elements.url;
     first.focus();
   });
 }

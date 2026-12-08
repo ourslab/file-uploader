@@ -11,6 +11,10 @@ const TEX2PDF = path.join(__dirname, "tex2pdf.sh");
 const TOOLS = path.join(__dirname, "..", "tools");
 // Kept in step with jobs.VIDEO_EXTS (jobs.js needs this file, so not required from there).
 const VIDEO_EXTS = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp", "ogv"];
+// Music a slideshow takes from its upload.
+const AUDIO_EXTS = ["mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac"];
+// The most pictures in one slideshow (each is held decoded while the video is made).
+const SLIDESHOW_MAX = 200;
 // ZIP extraction limits (zip bombs).
 const ZIP_MAX_FILES = 5000;
 const ZIP_MAX_BYTES = 4 * 1024 * 1024 * 1024;
@@ -223,18 +227,27 @@ function get_conversions(c) {
     "img-clean":     { label: "Remove metadata (EXIF, GPS)", exts: img_src_exts, group: false },
     "pdf-jpg":       { label: "PDF → JPG (each page)",     exts: ["pdf"], group: false },
     "zip-extract":   { label: "Extract ZIP",               exts: ["zip"], group: false },
-    // A job (jobs.js): runs in the background with a progress bar.
-    "video-h265":    { label: "Convert to MP4 (H.265)",    exts: VIDEO_EXTS, group: false, job: true },
+    // Jobs (jobs.js): run in the background with a progress bar. job: the kind of job.
+    "img-slideshow": { label: "Images → slideshow (transitions, music)", exts: img_src_exts, group: true, job: "slideshow" },
+    "video-h265":    { label: "Convert to MP4 (H.265)",    exts: VIDEO_EXTS, group: false, job: "video" },
   };
 }
 // Files produced by group conversions must not be fed back into them.
 function is_generated_name(name) {
-  return /^united_sorted_by_(name|sent)\.pdf$|\.compressed\.pdf$|^images_merged\.pdf$|^images_animation\.gif$|^images_video\.mp4$/.test(name);
+  return /^united_sorted_by_(name|sent)\.pdf$|\.compressed\.pdf$|^images_merged\.pdf$|^images_animation\.gif$|^images_video\.mp4$|^slideshow\.mp4$/.test(name);
 }
 // Active source files of an upload (same code) that a group conversion would use.
 function get_group_sources(code, tag, exts) {
   return db.prepare("SELECT * FROM SentFiles WHERE stt = 1 AND code = ? AND tag = ? ORDER BY id ASC").all(code, tag)
     .filter(d => exts.includes(ext_of(d.name)) && !is_generated_name(d.name));
+}
+// The pictures (upload order) and the music (the first audio file, if any) of the
+// upload of an image, for a slideshow.
+function slideshow_sources(c, data) {
+  let images = get_group_sources(data.code, data.tag, get_conversions(c)["img-slideshow"].exts);
+  let audio = db.prepare("SELECT * FROM SentFiles WHERE stt = 1 AND code = ? AND tag = ? ORDER BY id ASC").all(data.code, data.tag)
+    .find(d => AUDIO_EXTS.includes(ext_of(d.name))) || null;
+  return { images, audio };
 }
 // Conversions available for one file record (used by the files list).
 function get_conversions_for(c, data) {
@@ -539,6 +552,6 @@ async function run_conversion(c, conv_id, data) {
 }
 
 module.exports = {
-  VIDEO_EXTS, TEX_ENGINES, TEX_ENGINE_DEFAULT, tex_engine_of, tex_compile, get_conversions, get_conversions_for,
+  VIDEO_EXTS, AUDIO_EXTS, SLIDESHOW_MAX, slideshow_sources, TEX_ENGINES, TEX_ENGINE_DEFAULT, tex_engine_of, tex_compile, get_conversions, get_conversions_for,
   register_output, upload_root_of, run_conversion, sh, is_file, is_dir, mtime, abs_storage,
 };

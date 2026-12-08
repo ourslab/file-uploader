@@ -155,6 +155,14 @@ for INDEX in "${!INPUT_FILES[@]}"; do
     INPUT="$(readlink -f -- "${INPUT}")"
     SANDBOX_OPT+=(--ro "${INPUT}")
     FFMPEG_OPT+=(-protocol_whitelist file)
+    # Through a link with a plain name: ffmpeg would take a "%" in the name of
+    # a picture for a numbered sequence. The sandbox has the file at its path.
+    EXT="${INPUT##*/}"
+    EXT="${EXT##*.}"
+    EXT="${EXT,,}"
+    [[ "${EXT}" =~ ^[a-z0-9]{1,5}$ ]] || EXT="bin"
+    ln -s -- "${INPUT}" "${RUN_DIR}/input.${EXT}" || { STATUS=1; continue; }
+    INPUT="${RUN_DIR}/input.${EXT}"
   else
     echo "Neither an http(s) or data: URL nor a file: ${INPUT}" >&2
     STATUS=1
