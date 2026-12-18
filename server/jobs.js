@@ -1,7 +1,9 @@
 // Long jobs that outlive a request: saving a video or an image from a URL (YouTube and
 // the other sites yt-dlp knows, or a direct link), converting an uploaded video and
-// making a slideshow of the images of an upload. They run tools/ffmpeg-video,
-// ffmpeg-image and ffmpeg-slideshow (ffmpeg, yt-dlp and curl in a bubblewrap sandbox), one or a few at a time (config.max_jobs), the others wait.
+// making a slideshow of the images of an upload, and reading the text of a PDF (OCR).
+// They run tools/ffmpeg-video, ffmpeg-image and ffmpeg-slideshow (ffmpeg, yt-dlp and curl
+// in a bubblewrap sandbox) and tools/pdf-ocr (pdftoppm and tesseract), one or a few at a
+// time (config.max_jobs), the others wait.
 //
 // The browser polls GET /file-uploader/jobs?api=1 for the state of its user's jobs:
 // the phase (fetch / download / encode / finish), how far it is, the speed and an
@@ -27,12 +29,17 @@ const PHASES = {
   "url-image": [["download", 0.9], ["finish", 0.1]],
   "video": [["encode", 0.97], ["finish", 0.03]],
   "slideshow": [["encode", 0.97], ["finish", 0.03]],
+  "pdf-ocr": [["render", 0.2], ["ocr", 0.78], ["finish", 0.02]],
 };
 // Slideshow choices: seconds per picture and the transitions.
 const SLIDE_SECONDS = [2, 3, 4, 5, 7, 10];
 const SLIDE_TRANSITIONS = ["random", "fade", "none"];
+// OCR languages (Tesseract): the choice of the dialog -> --lang. None: pdf-ocr picks.
+const OCR_LANGS = { "jpn": "jpn+eng", "eng": "eng" };
 // Jobs on an uploaded file (source = its id), not on a URL.
-const FILE_KINDS = ["video", "slideshow"];
+const FILE_KINDS = ["video", "slideshow", "pdf-ocr"];
+// Jobs that need ffmpeg (and its sandbox); pdf-ocr needs poppler and tesseract instead.
+const FFMPEG_KINDS = ["url-video", "url-image", "video", "slideshow"];
 const LOG_LINES = 80;
 
 // Running jobs: id -> { child, state, log, canceled, dirty }
@@ -69,6 +76,8 @@ function tool_status() {
     yt_dlp: has("yt-dlp"),
     sandbox: has("bwrap") || process.env.FFMPEG_SANDBOX == "off",
     python3: has("python3"),
+    pdftoppm: has("pdftoppm") && has("pdfinfo"),
+    tesseract: has("tesseract"),
   };
   tools_cache = { at: Date.now(), status };
   return status;
@@ -201,6 +210,18 @@ function on_line(row, entry, line) {
     s.phase_progress = 0;
     s.eta = null;
     s.speed = null;
+  } else if ((m = line.match(/^@@progress (\d+) (\d+)/))) {
+    // pdf-ocr: pages done of all, in this phase. The time left is guessed from the
+    // time the pages so far took.
+    let done = parseInt(m[1], 10);
+    let total = parseInt(m[2], 10);
+    if (done == 0 || !s.phase_started) {
+      s.phase_started = Date.now();
+    }
+    s.page = done;
+    s.pages = total;
+    s.phase_progress = total > 0 ? Math.min(1, done / total) : 0;
+    s.eta = done > 0 ? ((Date.now() - s.phase_started) / 1000) * (total - done) / done : null;
   } else if ((m = line.match(/^@@duration ([\d.]+)/))) {
     let d = parseFloat(m[1]);
     if (d > 0) {
@@ -321,6 +342,14 @@ async function prepare(row) {
   }
   let dst_dir = C.upload_root_of(data);
   let dir = C.abs_storage(dst_dir);
+  if (row.kind == "pdf-ocr") {
+    // The pages and the text are made in a work folder and moved next to the PDF.
+    let work = path.join(dir, `.job-${row.id}`);
+    fs.mkdirSync(work, { recursive: true });
+    let args = [path.join(TOOLS, "pdf-ocr"), "--events", "--input-file", C.abs_storage(data.path), "--output-dir", work];
+    if (o.lang) args.push("--lang", o.lang);
+    return { cwd: work, dir, dst_dir, code: data.code, out: null, work, data, args };
+  }
   let out = `.job-${row.id}.mp4`;
   if (row.kind == "slideshow") {
     let { images, audio } = C.slideshow_sources(uploader_config(), data);
@@ -443,6 +472,28 @@ async function publish(row, entry, plan) {
     C.register_output(plan.dir, plan.dst_dir, name, plan.code, row.tag);
     return db.prepare("SELECT id FROM SentFiles WHERE name = ? AND code = ? AND tag = ?").get(name, plan.code, row.tag).id;
   }
+  if (row.kind == "pdf-ocr") {
+    // <name>-001.jpg, ... (as "PDF → JPG") and <name>.ocr.txt next to the PDF.
+    let src = plan.data.name;
+    let folder = U.dirname_of(src) == "." ? "" : U.dirname_of(src) + "/";
+    let stem = folder + U.stem_of(src);
+    let pages = fs.readdirSync(plan.work).filter(n => /^page-\d+\.jpg$/.test(n)).sort();
+    if (pages.length == 0 || !C.is_file(path.join(plan.work, "text.txt"))) {
+      fail("No page was read.");
+    }
+    fs.mkdirSync(path.join(plan.dir, folder || "."), { recursive: true });
+    let move = (from, name) => {
+      fs.renameSync(path.join(plan.work, from), path.join(plan.dir, name));
+      C.register_output(plan.dir, plan.dst_dir, name, plan.code, plan.data.tag);
+    };
+    for (let n of pages) {
+      move(n, `${stem}-${n.slice(5)}`);
+    }
+    let text = `${stem}.ocr.txt`;
+    move("text.txt", text);
+    s.size = fs.statSync(path.join(plan.dir, text)).size;
+    return db.prepare("SELECT id FROM SentFiles WHERE name = ? AND code = ? AND tag = ?").get(text, plan.code, plan.data.tag).id;
+  }
   // video: <name>.h265.mp4 next to the source; slideshow: slideshow.mp4 of the upload
   // (each replacing an earlier one).
   let name = "slideshow.mp4";
@@ -539,7 +590,10 @@ async function create(req, res) {
       fail("Unknown kind of job.");
     }
     let t = tool_status();
-    if (!t.ffmpeg || !t.sandbox || !t.python3 || (kind == "url-video" && !t.yt_dlp)) {
+    if (kind == "pdf-ocr" && (!t.pdftoppm || !t.tesseract)) {
+      fail("このサーバには文字認識に必要なプログラム（poppler-utils, tesseract-ocr）がありません。管理者に連絡してください。", 503);
+    }
+    if (FFMPEG_KINDS.includes(kind) && (!t.ffmpeg || !t.sandbox || !t.python3 || (kind == "url-video" && !t.yt_dlp))) {
       fail("このサーバには必要なプログラム（ffmpeg, bwrap, python3" + (kind == "url-video" ? ", yt-dlp" : "") + "）がありません。管理者に連絡してください。", 503);
     }
     let waiting = db.prepare("SELECT COUNT(*) n FROM Jobs WHERE user_id = ? AND status IN ('queued', 'running')").get(a.user_id).n;
@@ -564,6 +618,16 @@ async function create(req, res) {
       if (!data || !VIDEO_EXTS.includes(U.ext_of(data.name))) {
         fail("The video is not found.", 404);
       }
+      source = String(data.id);
+      tag = data.tag;
+      options.name = U.unsafe_str(data.name);
+    } else if (kind == "pdf-ocr") {
+      let data = db.prepare("SELECT * FROM SentFiles WHERE id = ? AND stt = 1").get(parseInt(b.file, 10) || 0);
+      if (!data || U.ext_of(data.name) != "pdf") {
+        fail("The PDF is not found.", 404);
+      }
+      delete options.quality;
+      if (Object.hasOwn(OCR_LANGS, String(b.lang))) options.lang = OCR_LANGS[String(b.lang)];
       source = String(data.id);
       tag = data.tag;
       options.name = U.unsafe_str(data.name);

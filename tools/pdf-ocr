@@ -1,0 +1,109 @@
+#! /bin/bash
+# Turns each page of a PDF into a picture and reads its text with OCR (Tesseract).
+#
+#   pdf-ocr --input-file PDF --output-dir DIR [options]
+#     --dpi N           resolution of the pictures (default 300)
+#     --lang LANGS      Tesseract languages, e.g. jpn+eng (default: jpn+eng when
+#                       Japanese is installed, else eng)
+#     --max-pages N     refuse PDFs with more pages (default 500)
+#     --events          "@@phase render|ocr" and "@@progress DONE TOTAL" lines on
+#                       stdout, for server/jobs.js
+#
+# DIR gets page-001.jpg, page-002.jpg, ... and text.txt (the text of every page,
+# each after a "===== Page N / TOTAL =====" line).
+# Needs pdfinfo and pdftoppm (poppler-utils) and tesseract (tesseract-ocr, with
+# tesseract-ocr-jpn for Japanese).
+
+set -u
+INPUT=""
+OUT=""
+DPI=300
+LANGS=""
+MAX_PAGES=500
+EVENTS=0
+
+die() {
+  echo "pdf-ocr: $*" >&2
+  exit 1
+}
+need_argument() {
+  [ $# -ge 2 ] || die "$1 needs a value"
+}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --input-file) need_argument "$@"; INPUT="$2"; shift 2 ;;
+    --output-dir) need_argument "$@"; OUT="$2"; shift 2 ;;
+    --dpi) need_argument "$@"; DPI="$2"; shift 2 ;;
+    --lang) need_argument "$@"; LANGS="$2"; shift 2 ;;
+    --max-pages) need_argument "$@"; MAX_PAGES="$2"; shift 2 ;;
+    --events) EVENTS=1; shift ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+[ -n "${INPUT}" ] || die "--input-file is needed"
+[ -n "${OUT}" ] || die "--output-dir is needed"
+[ -f "${INPUT}" ] || die "no such file: ${INPUT}"
+[[ "${DPI}" =~ ^[0-9]+$ ]] && [ "${DPI}" -ge 72 ] && [ "${DPI}" -le 600 ] || die "--dpi must be 72 to 600"
+[[ "${MAX_PAGES}" =~ ^[0-9]+$ ]] || die "--max-pages must be a number"
+for cmd in pdfinfo pdftoppm tesseract; do
+  command -v "${cmd}" >/dev/null || die "${cmd} is not installed"
+done
+mkdir -p "${OUT}" || exit 1
+
+event() {
+  if [ "${EVENTS}" = 1 ]; then
+    echo "@@$*"
+  fi
+}
+
+INSTALLED=$(tesseract --list-langs 2>/dev/null | tail -n +2)
+has_lang() {
+  grep -qx "$1" <<<"${INSTALLED}"
+}
+if [ -z "${LANGS}" ]; then
+  if has_lang jpn; then
+    LANGS="jpn+eng"
+  else
+    LANGS="eng"
+  fi
+fi
+for l in ${LANGS//+/ }; do
+  [[ "${l}" =~ ^[A-Za-z0-9_]+$ ]] || die "bad language: ${l}"
+  has_lang "${l}" || die "Tesseract has no data for the language ${l} (install tesseract-ocr-${l})"
+done
+
+PAGES=$(pdfinfo -- "${INPUT}" 2>/dev/null | sed -n 's/^Pages: *\([0-9]*\).*/\1/p')
+[ -n "${PAGES}" ] && [ "${PAGES}" -gt 0 ] || die "this is not a PDF that can be read"
+[ "${PAGES}" -le "${MAX_PAGES}" ] || die "the PDF has ${PAGES} pages (at most ${MAX_PAGES})"
+WIDTH=$(( ${#PAGES} < 3 ? 3 : ${#PAGES} ))
+name_of() {
+  printf "page-%0${WIDTH}d" "$1"
+}
+
+# One page at a time, so that the progress is known.
+event "phase render"
+event "progress 0 ${PAGES}"
+for ((i = 1; i <= PAGES; i++)); do
+  pdftoppm -q -f "${i}" -l "${i}" -r "${DPI}" -jpeg -jpegopt quality=92 -singlefile -- "${INPUT}" "${OUT}/$(name_of "${i}")" \
+    || die "could not make a picture of page ${i}"
+  event "progress ${i} ${PAGES}"
+done
+
+event "phase ocr"
+event "progress 0 ${PAGES}"
+TEXT="${OUT}/text.txt"
+: >"${TEXT}"
+for ((i = 1; i <= PAGES; i++)); do
+  IMG="${OUT}/$(name_of "${i}").jpg"
+  {
+    [ "${i}" -gt 1 ] && echo
+    echo "===== Page ${i} / ${PAGES} ====="
+    echo
+  } >>"${TEXT}"
+  # One thread per job: the server may run a few jobs at a time.
+  OMP_THREAD_LIMIT=1 tesseract "${IMG}" stdout -l "${LANGS}" --dpi "${DPI}" -c preserve_interword_spaces=1 >>"${TEXT}" \
+    || die "OCR failed on page ${i}"
+  event "progress ${i} ${PAGES}"
+done
+echo "OCR: ${PAGES} pages, languages ${LANGS}" >&2

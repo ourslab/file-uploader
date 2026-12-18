@@ -1759,9 +1759,9 @@ window.addEventListener("load", function() {
 // one segment per phase (fetch → download → encode → save), sized by how long the phase
 // usually takes, with the time left, the speed and, for long encodings, the position in
 // the video. The jobs go on when the page is closed; their state is there on return.
-const JOB_PHASES = { fetch: "情報を取得", download: "ダウンロード", encode: "変換", finish: "保存" };
-const JOB_KINDS = { "url-video": "動画を保存", "url-image": "画像を保存", "video": "MP4 (H.265) に変換", "slideshow": "スライドショーを作成" };
-const JOB_NOUNS = { "url-video": "動画の保存", "url-image": "画像の保存", "video": "MP4 への変換", "slideshow": "スライドショーの作成" };
+const JOB_PHASES = { fetch: "情報を取得", download: "ダウンロード", encode: "変換", render: "画像に変換", ocr: "文字認識", finish: "保存" };
+const JOB_KINDS = { "url-video": "動画を保存", "url-image": "画像を保存", "video": "MP4 (H.265) に変換", "slideshow": "スライドショーを作成", "pdf-ocr": "文字認識 (OCR)" };
+const JOB_NOUNS = { "url-video": "動画の保存", "url-image": "画像の保存", "video": "MP4 への変換", "slideshow": "スライドショーの作成", "pdf-ocr": "文字認識" };
 let jobs_timer = null;
 let jobs_known = new Map();   // id -> last status (to notice when one ends)
 let jobs_base_title = null;
@@ -1931,6 +1931,7 @@ function job_update(card, job) {
   // How far each phase is; the current one may not know (indeterminate stripes).
   let known_progress = s.phase == "download" ? !!(s.dl && s.dl.total)
     : s.phase == "encode" ? s.phase_progress > 0 || !!s.duration
+    : s.phase == "render" || s.phase == "ocr" ? !!s.pages
     : false;
   for (let [i, id] of order.entries()) {
     let seg = card.querySelector(`.job-seg[data-phase="${id}"]`);
@@ -1967,6 +1968,10 @@ function job_update(card, job) {
       parts.push("変換中");
       if (s.out_time != null) parts.push(length ? `${fmt_clock(s.out_time)} / ${fmt_clock(length)}` : fmt_clock(s.out_time));
       if (s.speed) parts.push(`${s.speed.toFixed(2)}倍速`);
+      if (s.eta != null) parts.push(fmt_eta(s.eta));
+    } else if (s.phase == "render" || s.phase == "ocr") {
+      parts.push(s.phase == "render" ? "ページを画像に変換中" : "文字を認識中");
+      if (s.pages) parts.push(`${s.page || 0} / ${s.pages} ページ`);
       if (s.eta != null) parts.push(fmt_eta(s.eta));
     } else if (s.phase == "finish") {
       parts.push("保存しています…");
@@ -2055,23 +2060,26 @@ function h_text(text) {
 }
 
 // The dialog to start a job: a URL (video or image), or the options for converting an
-// uploaded video (opts.file, opts.name).
+// uploaded video, a slideshow or the OCR of a PDF (opts.file, opts.name).
 function open_job_dialog(opts = {}, button = null) {
   let menu = button ? button.closest("details") : null;
   if (menu) menu.open = false;
   close_job_dialog();
   let slide = opts.kind == "slideshow";
-  let for_file = opts.kind == "video" || slide;
+  let ocr = opts.kind == "pdf-ocr";
+  let for_file = opts.kind == "video" || slide || ocr;
   let dialog = document.createElement("div");
   dialog.id = "job-dialog";
   dialog.innerHTML = `
     <form class="profile-card job-card" novalidate>
       <div class="profile-hero job-hero">
-        <div class="job-hero-icon" aria-hidden="true">${slide ? "🖼" : for_file ? "🎞" : "⤓"}</div>
+        <div class="job-hero-icon" aria-hidden="true">${slide ? "🖼" : ocr ? "📄" : for_file ? "🎞" : "⤓"}</div>
         <div>
-          <h2 class="profile-title">${slide ? "スライドショーを作成" : for_file ? "MP4 (H.265) に変換" : "URL から保存"}</h2>
+          <h2 class="profile-title">${slide ? "スライドショーを作成" : ocr ? "文字認識 (OCR)" : for_file ? "MP4 (H.265) に変換" : "URL から保存"}</h2>
           <p class="profile-lead">${slide
             ? "このアップロードの画像をアップロード順に並べ、切り替え効果を付けた動画（MP4）にします。同じアップロードに音声ファイル（mp3 など）があれば BGM にします。「slideshow.mp4」ができます。"
+            : ocr
+            ? "PDF の各ページを画像（300 dpi の JPG）にして、その画像から文字を読み取ります。同じフォルダに各ページの「-001.jpg」…と、読み取った文字の「.ocr.txt」ができます。"
             : for_file
             ? "映像と音声だけを H.265 / AAC の MP4 に変換します（メタデータや字幕は含めません）。同じフォルダに「.h265.mp4」ができます。"
             : "YouTube などの動画ページや、動画・画像の URL を入力してください。サーバが取得して変換し、あなたのタグに保存します。"}</p>
@@ -2099,6 +2107,14 @@ function open_job_dialog(opts = {}, button = null) {
         </div>
         <p class="job-hint job-slide-length"></p>
       </fieldset>
+      <fieldset class="job-ocr-options" hidden>
+        <legend class="profile-label">言語</legend>
+        <div class="job-choice" role="radiogroup" aria-label="言語">
+          <label><input type="radio" name="lang" value="jpn" checked><span>日本語<small>英語まじりも可</small></span></label>
+          <label><input type="radio" name="lang" value="eng"><span>英語のみ</span></label>
+        </div>
+        <p class="job-hint">1 ページに数秒かかります。ページを閉じても処理は続き、右下に進み具合が出ます。</p>
+      </fieldset>
       <fieldset class="job-video-options">
         <legend class="profile-label">画質と時間</legend>
         <div class="job-choice job-quality" role="radiogroup" aria-label="画質と時間">
@@ -2119,7 +2135,7 @@ function open_job_dialog(opts = {}, button = null) {
       <p class="profile-error" role="alert"></p>
       <div class="profile-actions">
         <button type="button" class="btn job-cancel">やめる</button>
-        <button type="submit" class="btn btn-primary">${slide ? "作成を始める" : for_file ? "変換を始める" : "保存を始める"}</button>
+        <button type="submit" class="btn btn-primary">${slide ? "作成を始める" : ocr ? "文字認識を始める" : for_file ? "変換を始める" : "保存を始める"}</button>
       </div>
     </form>`;
   document.body.appendChild(dialog);
@@ -2141,11 +2157,13 @@ function open_job_dialog(opts = {}, button = null) {
   let tools = window.job_tools;
   let update_kind = () => {
     let kind = for_file ? opts.kind : form.elements.kind.value;
-    dialog.querySelector(".job-video-options").hidden = kind == "url-image" || slide;
+    dialog.querySelector(".job-video-options").hidden = kind == "url-image" || slide || ocr;
     dialog.querySelector(".job-slide-options").hidden = !slide;
+    dialog.querySelector(".job-ocr-options").hidden = !ocr;
     let error = dialog.querySelector(".profile-error");
-    error.textContent = tools && (!tools.ffmpeg || !tools.sandbox || (kind == "url-video" && !tools.yt_dlp))
-      ? "このサーバには必要なプログラムがそろっていないため、使えません。" : "";
+    let missing = ocr ? tools && (!tools.pdftoppm || !tools.tesseract)
+      : tools && (!tools.ffmpeg || !tools.sandbox || (kind == "url-video" && !tools.yt_dlp));
+    error.textContent = missing ? "このサーバには必要なプログラムがそろっていないため、使えません。" : "";
   };
   if (!for_file) {
     for (let r of form.elements.kind) r.onchange = update_kind;
@@ -2174,6 +2192,8 @@ function open_job_dialog(opts = {}, button = null) {
     if (slide) {
       data.append("seconds", form.elements.seconds.value);
       data.append("transition", form.elements.transition.value);
+    } else if (ocr) {
+      data.append("lang", form.elements.lang.value);
     } else {
       data.append("quality", form.elements.quality.value);
       data.append("start", form.elements.start.value.trim());
@@ -2206,7 +2226,7 @@ function open_job_dialog(opts = {}, button = null) {
   });
   requestAnimationFrame(() => {
     dialog.classList.add("is-visible");
-    let first = for_file ? form.querySelector(slide ? "input[name=seconds]:checked" : "input[name=quality]:checked") : form.elements.url;
+    let first = for_file ? form.querySelector(slide ? "input[name=seconds]:checked" : ocr ? "input[name=lang]:checked" : "input[name=quality]:checked") : form.elements.url;
     first.focus();
   });
 }

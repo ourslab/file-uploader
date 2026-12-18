@@ -1696,14 +1696,16 @@ body.moving-files .drop-tag {
   overflow-wrap: anywhere;
 }
 .job-video-options,
-.job-slide-options {
+.job-slide-options,
+.job-ocr-options {
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
 .job-video-options[hidden],
-.job-slide-options[hidden] {
+.job-slide-options[hidden],
+.job-ocr-options[hidden] {
   display: none;
 }
 .job-sub-label {

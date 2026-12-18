@@ -226,6 +226,7 @@ function get_conversions(c) {
     "img-mp4":       { label: "Images → MP4 video",        exts: img_src_exts, group: true },
     "img-clean":     { label: "Remove metadata (EXIF, GPS)", exts: img_src_exts, group: false },
     "pdf-jpg":       { label: "PDF → JPG (each page)",     exts: ["pdf"], group: false },
+    "pdf-ocr":       { label: "PDF → JPG + text (OCR)",    exts: ["pdf"], group: false, job: "pdf-ocr" },
     "zip-extract":   { label: "Extract ZIP",               exts: ["zip"], group: false },
     // Jobs (jobs.js): run in the background with a progress bar. job: the kind of job.
     "img-slideshow": { label: "Images → slideshow (transitions, music)", exts: img_src_exts, group: true, job: "slideshow" },

@@ -547,7 +547,7 @@ function admin_page(req, res) {
           <tr><th>Database</th><td class="mono">${h(config.db_path)} (${fmt_bytes(db_size)})</td></tr>
           <tr><th>Storage</th><td class="mono">${h(path.join(config.storage_dir, "files"))} (${stats.count} files, ${fmt_bytes(stats.total)})</td></tr>
           <tr><th>Files</th><td>${files_total} active, ${trash_total} in the trash</td></tr>
-          <tr><th>Video tools</th><td>${Object.entries(jobs.tool_status()).map(([k, ok]) => `<span class="badge ${ok ? "ok" : "warn"}">${k == "sandbox" ? "bwrap" : k.replace("_", "-")}</span>`).join(" ")}
+          <tr><th>Job tools</th><td>${Object.entries(jobs.tool_status()).map(([k, ok]) => `<span class="badge ${ok ? "ok" : "warn"}">${k == "sandbox" ? "bwrap" : k.replace("_", "-")}</span>`).join(" ")}
             <span class="muted">· ${config.max_jobs} job(s) at a time${config.yt_dlp_dir ? ` · yt-dlp in ${h(config.yt_dlp_dir)}` : ""}</span></td></tr>
           <tr><th>Node.js</th><td class="mono">${h(process.version)} · ${h(os.hostname())} · up ${Math.floor(process.uptime() / 3600)} h</td></tr>
         </tbody></table></div>

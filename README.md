@@ -10,7 +10,8 @@ Node.js（Express）+ SQLite で動き、pm2 で常駐させます。
   TeX Live（`platex`, `dvipdfmx` など）、`pdfjam`（PDF の結合）
 - 動画・URL からの保存（任意。無ければそのメニューが使えないだけ）: `ffmpeg` / `ffprobe`、`bwrap`（bubblewrap。
   ffmpeg と yt-dlp をサンドボックスで動かす）、`python3`、`yt-dlp`。YouTube の保存には yt-dlp が JavaScript の実行に
-  使う `node`（`/usr/bin/node` など PATH 上のもの）も必要です。状態は管理者ページの **System → Video tools** で確認できます。
+  使う `node`（`/usr/bin/node` など PATH 上のもの）も必要です。状態は管理者ページの **System → Job tools** で確認できます。
+- PDF の文字認識（任意）: `pdftoppm` / `pdfinfo`（poppler-utils）、`tesseract`（`sudo apt install tesseract-ocr tesseract-ocr-jpn`）
 
 ## セットアップ
 
@@ -70,6 +71,9 @@ pm2 logs file-uploader               # 起動時の管理者のユーザ名と�
 - 画像: スライドショー（ジョブ）— アップロード順に 1 枚 2〜10 秒、切り替え効果（ランダム / フェード / なし）付きの `slideshow.mp4`。
   同じアップロードに音声ファイル（mp3 など）があれば BGM にして、動画の長さで切ってフェードアウトします（200 枚まで）
 - PDF: 各ページを JPG に（300 dpi）、結合
+- PDF: 文字認識（ジョブ）— 各ページを JPG（300 dpi）にし、その画像から Tesseract で文字を読み取って、
+  ページ画像 `<名前>-001.jpg`… と全ページのテキスト `<名前>.ocr.txt`（ページごとに `===== Page N / 全体 =====` の見出し）を
+  PDF と同じフォルダに作ります。言語は日本語（+英語）か英語のみ。500 ページまで（`tools/pdf-ocr`）
 - ZIP: 展開（`<名前>/` の下へ。5000 ファイル / 4 GiB まで、パスのはみ出し・シンボリックリンクは無視）
 - 動画: MP4（H.265）への変換 — 時間がかかるのでジョブとして裏で動きます
 
