@@ -2350,7 +2350,7 @@ function server_message_html(text) {
   return h_text(text).replace(/\n/g, "<br>");
 }
 // One toast under "Welcome ...": the coming birthday and the server messages, each in
-// turn (5 s) when there are several; each change slides in with a flash of its color.
+// turn (10 s) when there are several; each change slides in with a flash of its color.
 let server_msg_timer = null;
 let coming_up_html = "";   // "X's birthday, 1/2, is coming up." (HTML, set by the server)
 function add_welcome(str) {
@@ -2415,7 +2415,7 @@ function sync_server_messages(list) {
       if (!li.isConnected) return clearInterval(server_msg_timer);
       index = (index + 1) % items.length;
       show(true);
-    }, 5000);
+    }, 10000);
   }
 }
 // Add and remove the server messages.
