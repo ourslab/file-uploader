@@ -1713,11 +1713,21 @@ function setup_info_dodge() {
   };
   info.addEventListener("pointerup", drag_end);
   info.addEventListener("pointercancel", drag_end);
-  // The click that ends a swipe is not a tap.
+  // The click that ends a swipe is not a tap. While a server message with a URL is
+  // shown, a click anywhere on the messages ("Welcome ..." too, and between them) opens
+  // the URL in a new tab instead of hiding a message.
   info.addEventListener("click", e => {
     if (Date.now() - dragged_at < 400) {
       e.stopPropagation();
       e.preventDefault();
+      return;
+    }
+    let li = info.querySelector("li.server-msg");
+    let url = li ? li.dataset.url : "";
+    if (url) {
+      e.stopPropagation();
+      // On the link itself the browser opens it.
+      if (!e.target.closest("a")) window.open(url, "_blank", "noopener");
     }
   }, true);
   window.addEventListener("resize", () => {
@@ -2489,9 +2499,8 @@ function sync_server_messages(list) {
   }
   li.dataset.key = key;
   li.onclick = e => {
-    // A message with a URL: a click (a tap) anywhere on it opens the URL in a new tab.
+    // A message with a URL: the click opens it (setup_info_dodge, on all the messages).
     if (li.dataset.url) {
-      if (!e.target.closest("a")) window.open(li.dataset.url, "_blank", "noopener");
       return;
     }
     li.remove();
