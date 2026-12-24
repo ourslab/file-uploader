@@ -242,7 +242,9 @@ server {
 - 不特定多数に公開するなら `auth_mode` は `password` にしてください
   （`ip` モードでは、パスワードのないユーザが以前使っていた IP アドレスからのアクセスがそのユーザとして扱われます）。
 - 他サイトからの POST は拒否し、Cookie は `SameSite=Lax` / `HttpOnly` です。
-- アップロードされた HTML / SVG はスクリプトが動かないよう `Content-Security-Policy: sandbox` 付きで返します。
+- アップロードされた HTML / SVG は `Content-Security-Policy: sandbox allow-scripts …`（`allow-same-origin` なし）付きで返します。
+  JavaScript・フォーム・ポップアップ・alert は動きますが、ページはこのサイトとは別の origin として扱われるので、
+  開いた人の権限でこのサイトを操作することはできません（その代わり、ページ内で localStorage や cookie は使えません）。
 - データベースは `db_path` の 1 ファイル（と `-wal` / `-shm`）です。管理者ページからバックアップを取れます。
 
 ## 構成

@@ -110,10 +110,13 @@ function site(req, res, next) {
 }
 
 // ---- uploaded files (behind the login in the password mode) ----
-// Uploaded HTML/SVG must not run scripts in the site's origin.
+// Uploaded HTML/SVG may run scripts, forms, pop-ups and dialogs, but in a sandbox without
+// allow-same-origin: the page gets an origin of its own ("null"), so it cannot act as the
+// user on this site (no cookies; same_origin refuses its POSTs, and CORS hides answers).
+const UPLOAD_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
 function file_headers(res, file) {
   if (/\.(html?|xhtml|svg|xml|mht|mhtml)$/i.test(file)) {
-    res.set("Content-Security-Policy", "sandbox");
+    res.set("Content-Security-Policy", UPLOAD_SANDBOX);
   }
   res.set("Cache-Control", "no-cache");
 }
