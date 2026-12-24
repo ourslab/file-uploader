@@ -189,6 +189,17 @@ CREATE TABLE IF NOT EXISTS PasswordTokens (
   used_at TEXT
 );
 `);
+// Messages that every page of the uploader shows among its messages (server/messages.js):
+// administrators add and remove them (anybody in the simple mode).
+db.exec(`
+CREATE TABLE IF NOT EXISTS ServerMessages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'msg',
+  created_by TEXT,
+  created_at TEXT DEFAULT (datetime('now', 'localtime'))
+);
+`);
 db.prepare("DELETE FROM ServerConfig WHERE name = 'allow_signup'").run();
 
 // Run-time settings (admin page). name -> [default, description, type]

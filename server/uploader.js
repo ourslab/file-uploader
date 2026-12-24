@@ -9,6 +9,7 @@ const auth = require("./auth");
 const accounts = require("./accounts");
 const U = require("./util");
 const C = require("./conversions");
+const M = require("./messages");
 const { h, safe_str, unsafe_str, plural_files, parse_ids, ext_of, stem_of, dirname_of } = U;
 
 // ---- request context (the globals of the PHP version) ----
@@ -805,7 +806,8 @@ function process_birthday(c) {
   }
   let next = this_year.concat(next_year);
   if (!("ajax" in c.query) && next.length > 0) {
-    c.msg.push(`${next[0][0]}'s birthday, ${next[0][1]}, is coming up.`);
+    // Shown in turn with the server messages, in the toast under "Welcome ...".
+    c.coming_up = `${next[0][0]}'s birthday, ${next[0][1]}, is coming up.`;
   }
 }
 function show_birthday_list_row(id = "", name = "", year = "", month = "", day = "", favorite = "") {
@@ -1117,6 +1119,7 @@ function icon(name) {
     images: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
     download: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+    megaphone: '<path d="M4 10v4a1 1 0 0 0 1 1h3l6 4V5L8 9H5a1 1 0 0 0-1 1z"/><path d="M17.5 9a4 4 0 0 1 0 6"/><path d="M8 15l1 5h2.5l-1-5"/>',
     cake: '<path d="M4 20V13a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M2 20h20M4 15c2 1.5 4 1.5 6 0s4-1.5 6 0 4 1.5 4 0"/><path d="M12 11V7m0-4 1 2-1 2-1-2z"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
@@ -1131,7 +1134,7 @@ async function handle(req, res) {
     process_user_email(c);
     load_birthday(c);
     if (!("ajax" in c.query) && !a.user_unset) {
-      c.msg.unshift(`Welcome ${a.user_name}` + (c.admin ? " [admin]" : ""));
+      c.welcome = `Welcome ${a.user_name}` + (c.admin ? " [admin]" : "");
     }
     let background_url = pick_background(a, "allbg" in c.query);
 
@@ -1195,7 +1198,7 @@ async function handle(req, res) {
     process_birthday(c);
 
     if ("ajax" in c.query) {
-      let data = { msg: c.msg, warn: c.warn, notice: c.notice, error: c.error_popups, upload_code: c.upload_code };
+      let data = { msg: c.msg, warn: c.warn, notice: c.notice, error: c.error_popups, upload_code: c.upload_code, server_messages: M.all() };
       res.set("Cache-Control", "no-store");
       res.type("html").send(show_body(c, show_trash, file_tag) + `<div id='ajax-messages' style='display:none;' data-messages='${h(JSON.stringify(data))}'></div>`);
       return;
@@ -1251,6 +1254,11 @@ async function handle(req, res) {
     // Large uploads are split into requests that stay under these limits.
     js_init += `upload_max_files = ${Math.max(1, config.max_upload_files)};`;
     js_init += `upload_max_bytes = ${config.max_upload_bytes};`;
+    // "Welcome ...", under it one toast with the coming birthday and the server messages
+    // in turn, then the messages of this request.
+    if (c.welcome) js_onload += `add_welcome(${U.js(c.welcome)});`;
+    if (c.coming_up) js_init += `coming_up_html = ${U.js(c.coming_up)};`;
+    js_onload += `sync_server_messages(${U.js(M.all())});`;
     for (let m of c.msg) js_onload += `add_message(${U.js(m)});`;
     for (let w of c.warn) js_onload += `add_warning(${U.js(w)});`;
     for (let n of c.notice) js_onload += `add_notice(${U.js(n[0])}, ${U.js(n[1])}, 0);`;
@@ -1409,6 +1417,11 @@ function full_page(c, v) {
             ${icon("cake")}<span>Birthdays</span>
           </a>
         </li>
+        ${M.can_edit(a) ? `<li>
+          <a class="tb-btn" onclick="open_messages_dialog()" title="Messages shown to everybody on this page">
+            ${icon("megaphone")}<span>Messages</span>
+          </a>
+        </li>` : ""}
         <li class="tb-user">
           ${user_button}
         </li>

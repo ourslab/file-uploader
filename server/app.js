@@ -16,6 +16,7 @@ const uploader = require("./uploader");
 const editor = require("./editor");
 const slack = require("./slack");
 const jobs = require("./jobs");
+const messages = require("./messages");
 
 const ROOT = config.root;
 const app = express();
@@ -177,6 +178,9 @@ app.post("/logout", site, body, pages.logout_post);
 
 // Long jobs (saving from a URL, video conversion) and their progress, as JSON.
 app.post("/file-uploader/rename", site, body, uploader.rename);
+app.get("/file-uploader/messages", site, messages.list);
+app.post("/file-uploader/messages", site, body, messages.add);
+app.post("/file-uploader/messages/:id/delete", site, body, messages.remove);
 app.get("/file-uploader/jobs", site, jobs.list);
 app.post("/file-uploader/jobs", site, body, jobs.create);
 app.post("/file-uploader/jobs/:id/cancel", site, body, jobs.cancel);

@@ -464,6 +464,9 @@ function update_body_html(html) {
     if (data.error) {
       data.error.forEach(item => show_error_popup(item[0], item[1]));
     }
+    if (data.server_messages) {
+      sync_server_messages(data.server_messages);
+    }
     ajaxMessages.remove();
   }
   
@@ -2331,6 +2334,185 @@ function open_rename_dialog(id, name, button = null) {
     // Select the name without the extension, as file managers do.
     let dot = name.lastIndexOf(".");
     input.setSelectionRange(0, dot > 0 ? dot : name.length);
+  });
+}
+// ---- server messages (server/messages.js) ----
+// Written by an administrator (anybody in the simple mode) for everybody: they stay among
+// the messages and follow the list's reloads. A click hides one in this tab only.
+function server_messages_hidden() {
+  try {
+    return new Set(JSON.parse(sessionStorage.getItem("server_messages_hidden") || "[]").map(String));
+  } catch (e) {
+    return new Set();
+  }
+}
+function server_message_html(text) {
+  return h_text(text).replace(/\n/g, "<br>");
+}
+// One toast under "Welcome ...": the coming birthday and the server messages, each in
+// turn (3 s) when there are several; each change slides in with a flash of its color.
+let server_msg_timer = null;
+let coming_up_html = "";   // "X's birthday, 1/2, is coming up." (HTML, set by the server)
+function add_welcome(str) {
+  let li = add_info(str, "msg");
+  if (li) li.classList.add("welcome-msg");
+}
+function sync_server_messages(list) {
+  if (embed_mode || !Array.isArray(list)) return;
+  let info = document.getElementById("info");
+  if (!info || !info.children[0]) return;
+  let ul = info.children[0];
+  let hidden = server_messages_hidden();
+  let items = [];
+  if (coming_up_html && !hidden.has("birthday")) items.push({ id: "birthday", html: coming_up_html, kind: "msg" });
+  for (let m of list) {
+    if (!hidden.has(String(m.id))) items.push({ id: String(m.id), html: server_message_html(m.text), kind: m.kind == "warn" ? "warn" : "msg" });
+  }
+  let key = JSON.stringify(items.map(m => [m.id, m.html, m.kind]));
+  let li = ul.querySelector("li.server-msg");
+  if (li && li.dataset.key === key) return;
+  clearInterval(server_msg_timer);
+  server_msg_timer = null;
+  if (items.length == 0) {
+    if (li) li.remove();
+    return;
+  }
+  if (!li) {
+    li = document.createElement("li");
+    li.className = "system-msg server-msg";
+    li.title = "Click to hide (this tab)";
+    li.innerHTML = "<p></p>";
+    let welcome = ul.querySelector("li.welcome-msg");
+    if (welcome) welcome.after(li);
+    else ul.prepend(li);
+  }
+  li.dataset.key = key;
+  li.onclick = () => {
+    li.remove();
+    clearInterval(server_msg_timer);
+    server_msg_timer = null;
+    let ids = server_messages_hidden();
+    for (let m of items) ids.add(m.id);
+    try { sessionStorage.setItem("server_messages_hidden", JSON.stringify([...ids])); } catch (e) {}
+  };
+  let index = 0;
+  let show = turning => {
+    let m = items[index];
+    let p = li.querySelector("p");
+    p.className = m.kind;
+    p.innerHTML = m.html
+      + (items.length > 1 ? `<span class="server-msg-dots" aria-hidden="true">${items.map((_, i) => `<i${i == index ? ' class="is-on"' : ""}></i>`).join("")}</span>` : "");
+    if (turning) {
+      // Restart the animation for each change.
+      p.classList.remove("is-turning");
+      void p.offsetWidth;
+      p.classList.add("is-turning");
+    }
+  };
+  show(false);
+  if (items.length > 1) {
+    server_msg_timer = setInterval(() => {
+      if (!li.isConnected) return clearInterval(server_msg_timer);
+      index = (index + 1) % items.length;
+      show(true);
+    }, 3000);
+  }
+}
+// Add and remove the server messages.
+function open_messages_dialog() {
+  close_job_dialog();
+  let dialog = document.createElement("div");
+  dialog.id = "job-dialog";
+  dialog.innerHTML = `
+    <form class="profile-card job-card" novalidate>
+      <div class="profile-hero job-hero">
+        <div class="job-hero-icon" aria-hidden="true">📢</div>
+        <div>
+          <h2 class="profile-title">サーバメッセージ</h2>
+          <p class="profile-lead">このページを開いた全員に、ほかのメッセージと一緒に表示されます。削除するまで出続けます。</p>
+        </div>
+      </div>
+      <ul class="server-msg-list"><li class="server-msg-empty">読み込んでいます…</li></ul>
+      <label class="profile-field">
+        <span class="profile-label">新しいメッセージ</span>
+        <textarea name="text" rows="3" maxlength="500" placeholder="例: 12/28〜1/4 はメンテナンスのため停止します"></textarea>
+      </label>
+      <div class="job-choice" role="radiogroup" aria-label="種類">
+        <label><input type="radio" name="kind" value="msg" checked><span>お知らせ</span></label>
+        <label><input type="radio" name="kind" value="warn"><span>警告<small>赤で表示</small></span></label>
+      </div>
+      <p class="profile-error" role="alert"></p>
+      <div class="profile-actions">
+        <button type="button" class="btn job-cancel">閉じる</button>
+        <button type="submit" class="btn btn-primary">追加する</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dialog);
+  let form = dialog.querySelector("form");
+  let list = dialog.querySelector(".server-msg-list");
+  let error = dialog.querySelector(".profile-error");
+  let submit = form.querySelector("button[type=submit]");
+  let render = messages => {
+    list.innerHTML = "";
+    if (messages.length == 0) {
+      list.innerHTML = `<li class="server-msg-empty">サーバメッセージはありません。</li>`;
+    }
+    for (let m of messages) {
+      let li = document.createElement("li");
+      li.className = "server-msg-item" + (m.kind == "warn" ? " is-warn" : "");
+      li.innerHTML = `<div class="server-msg-text"></div><div class="server-msg-meta"></div>
+        <button type="button" class="btn btn-small server-msg-delete">削除</button>`;
+      li.querySelector(".server-msg-text").innerHTML = server_message_html(m.text);
+      li.querySelector(".server-msg-meta").textContent = [m.created_by, m.created_at].filter(Boolean).join(" · ");
+      li.querySelector(".server-msg-delete").onclick = () => {
+        if (!confirm("このメッセージを削除しますか？ 全員の画面から消えます。")) return;
+        send(`/file-uploader/messages/${m.id}/delete?api=1`, new FormData());
+      };
+      list.appendChild(li);
+    }
+  };
+  let done = res => {
+    if (res.error) {
+      error.textContent = res.error;
+      return false;
+    }
+    error.textContent = "";
+    render(res.messages);
+    sync_server_messages(res.messages);
+    return true;
+  };
+  let send = (url, data) => {
+    submit.disabled = true;
+    return fetch(url, { method: "POST", body: data, credentials: "same-origin" })
+    .then(r => r.json().catch(() => ({ error: `Server error (${r.status})` })))
+    .then(res => { submit.disabled = false; return done(res); })
+    .catch(err => { submit.disabled = false; error.textContent = "送信できませんでした: " + err; return false; });
+  };
+  fetch("/file-uploader/messages?api=1", { credentials: "same-origin", headers: { "Accept": "application/json" } })
+  .then(r => r.json())
+  .then(done)
+  .catch(err => { error.textContent = "読み込めませんでした: " + err; });
+  dialog.querySelector(".job-cancel").onclick = close_job_dialog;
+  dialog.addEventListener("mousedown", e => { if (e.target == dialog) close_job_dialog(); });
+  dialog.addEventListener("keydown", e => { if (e.key == "Escape") close_job_dialog(); });
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    let text = form.elements.text.value.trim();
+    if (text === "") {
+      error.textContent = "メッセージを入力してください。";
+      form.elements.text.focus();
+      return;
+    }
+    let data = new FormData();
+    data.append("text", text);
+    data.append("kind", form.elements.kind.value);
+    send("/file-uploader/messages?api=1", data).then(ok => {
+      if (ok) form.elements.text.value = "";
+    });
+  });
+  requestAnimationFrame(() => {
+    dialog.classList.add("is-visible");
+    form.elements.text.focus();
   });
 }
 function close_job_dialog() {
