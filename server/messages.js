@@ -1,6 +1,7 @@
 // Server messages: lines an administrator writes for everybody (a maintenance notice,
 // a deadline), shown on every page of the uploader among its other messages until they
 // are removed. In the simple mode (no passwords) anybody may add and remove them.
+// A message may hold one URL (a link: touching the message opens it).
 //
 //   GET  /file-uploader/messages?api=1             { messages, can_edit }
 //   POST /file-uploader/messages?api=1             text, kind (msg | warn)
@@ -11,6 +12,10 @@ const { db } = require("./db");
 const KINDS = ["msg", "warn"];
 const MAX_LENGTH = 500;
 const MAX_COUNT = 50;
+// A URL in a message (kept in step with URL_PATTERN in file-uploader.js): http(s)://
+// up to a space, a quote, a bracket or Japanese punctuation. A message may hold one.
+const URL_PATTERN = /https?:\/\/[^\s<>"'`、。，．「」『』（）()［］【】]+/g;
+const MAX_URLS = 1;
 
 function can_edit(a) {
   return !!a && (a.admin || a.mode == "simple");
@@ -43,6 +48,9 @@ function add(req, res) {
   }
   if (Array.from(text).length > MAX_LENGTH) {
     return refuse(res, `メッセージは ${MAX_LENGTH} 文字までです。`);
+  }
+  if ((text.match(URL_PATTERN) || []).length > MAX_URLS) {
+    return refuse(res, `URL は 1 つのメッセージに ${MAX_URLS} つまでです。`);
   }
   if (db.prepare("SELECT COUNT(*) n FROM ServerMessages").get().n >= MAX_COUNT) {
     return refuse(res, `サーバメッセージは ${MAX_COUNT} 件までです。古いものを削除してください。`);

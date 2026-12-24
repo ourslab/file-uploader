@@ -944,7 +944,8 @@ svg {
   bottom: 20px;
   z-index: 900;
   max-width: min(420px, calc(100vw - 40px));
-  transition: transform 0.25s ease;
+  /* Slow enough that a quick hand can catch a message and click it. */
+  transition: transform 0.8s cubic-bezier(0.45, 0, 0.25, 1);
 }
 #info > ul {
   display: flex;
@@ -2176,4 +2177,28 @@ body.moving-files .drop-tag {
   #info p.warn.is-turning {
     animation: server-msg-flash 1.2s ease-out;
   }
+}
+/* A link in a server message; a click anywhere on the message opens it. */
+#info li.server-msg a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+/* Touch: a swipe moves the messages instead of scrolling the page. Their text is not
+   selected (Shift + click, to catch one, would select the page up to it). */
+#info {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#info.is-dragging {
+  opacity: 0.85;
+}
+#info.is-dragging > ul > li {
+  cursor: grabbing;
+}
+.server-msg-url-hint.is-error {
+  color: var(--danger);
+  font-weight: 600;
 }

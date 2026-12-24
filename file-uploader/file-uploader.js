@@ -1556,41 +1556,55 @@ function setup_move_drag() {
 }
 
 // ---- Messages get out of the way ----
-// The messages sit at the bottom right. When the mouse comes near them there, they move
-// to the bottom left (next to the side bar) and stay there, so they can still be
-// clicked away; once the mouse has been away from them for 2 seconds they go back.
+
 function setup_info_dodge() {
   let info = document.getElementById("info");
   if (!info || embed_mode) {
     return;
   }
-  // The messages sit at the bottom right and keep out of the mouse's way: when the
-  // mouse comes near, they move to the other side (bottom left, just right of the side
-  // bar), and back again when it follows them there. They return home 2 s after the
-  // mouse has left their way. Holding Shift stops them, so they can be clicked away.
+  // The messages sit at the bottom right and keep out of the mouse's way, from one corner
+  // of the page to another (the left ones just right of the side bar, the top ones under
+  // the tool bar). Which one depends on how the mouse comes: from the side, they go up or
+  // down; from above or below, they go across; the far corner when the mouse is in the
+  // way of that one too. They return home 2 s after the mouse has left their way. Holding
+  // Shift stops them, so they can be clicked.
+  //
+  // Touch screens: the messages do not run away (a finger has no hover); a swipe moves
+  // them anywhere on the screen, and a tap acts as a click (opens the URL of a message).
   const MARGIN = 48;
-  let moved = false;
+  const HOME = { right: true, bottom: true };
+  let corner = HOME;
   let back_timer = null;
   let frame = null;
   let last = null;
-  // How far the left place is from home; offsetLeft is the place before the transform,
-  // also in the middle of the animation.
-  let shift = () => {
+  let prev = null;
+  let velocity = [0, 0];
+  let same = (p, q) => p.right == q.right && p.bottom == q.bottom;
+  // How far a corner is from home; offsetLeft / offsetTop are the place before the
+  // transform, also in the middle of the animation.
+  let offset_of = c => {
     let body = document.getElementById("body");
+    let bar = document.getElementById("top-bar");
     let left = (body ? body.getBoundingClientRect().left : 0) + 20;
-    return Math.min(0, left - info.offsetLeft);
+    let top = (bar ? bar.getBoundingClientRect().bottom : 0) + 12;
+    return [
+      c.right ? 0 : Math.min(0, left - info.offsetLeft),
+      c.bottom ? 0 : Math.min(0, top - info.offsetTop),
+    ];
   };
-  // Is (x, y) near the messages when they are at home (or at the left place)?
-  let near = (x, y, at_left) => {
+  // Is (x, y) near the messages when they are in corner c?
+  let near = (x, y, c) => {
     let w = info.offsetWidth, h = info.offsetHeight;
-    let left = info.offsetLeft + (at_left ? shift() : 0), top = info.offsetTop;
+    let [dx, dy] = offset_of(c);
+    let left = info.offsetLeft + dx, top = info.offsetTop + dy;
     return h > 0 && x > left - MARGIN && x < left + w + MARGIN && y > top - MARGIN && y < top + h + MARGIN;
   };
   let place = () => {
-    info.style.transform = moved ? `translateX(${shift()}px)` : "";
+    let [dx, dy] = offset_of(corner);
+    info.style.transform = dx || dy ? `translate(${dx}px, ${dy}px)` : "";
   };
-  let go = to_left => {
-    moved = to_left;
+  let go = c => {
+    corner = c;
     place();
   };
   let check = () => {
@@ -1598,21 +1612,37 @@ function setup_info_dodge() {
       return;
     }
     let [x, y] = last;
-    if (near(x, y, moved) && !near(x, y, !moved)) {
-      go(!moved);
+    if (near(x, y, corner)) {
+      // Coming from the side (moving mostly across): up or down; else across.
+      let sideways = Math.abs(velocity[0]) >= Math.abs(velocity[1]);
+      let vertical = { right: corner.right, bottom: !corner.bottom };
+      let across = { right: !corner.right, bottom: corner.bottom };
+      let far = { right: !corner.right, bottom: !corner.bottom };
+      let to = (sideways ? [vertical, across, far] : [across, vertical, far]).find(c => !near(x, y, c));
+      if (to) {
+        go(to);
+      }
     }
     clearTimeout(back_timer);
     back_timer = null;
-    if (moved && !near(x, y, false)) {
+    if (!same(corner, HOME) && !near(x, y, HOME)) {
       back_timer = setTimeout(() => {
-        if (!last || !(last[2] || near(last[0], last[1], false))) {
-          go(false);
+        if (!last || !(last[2] || near(last[0], last[1], HOME))) {
+          go(HOME);
         }
       }, 2000);
     }
   };
-  document.addEventListener("mousemove", e => {
+  document.addEventListener("pointermove", e => {
+    if (e.pointerType && e.pointerType != "mouse") {
+      return;
+    }
     last = [e.clientX, e.clientY, e.shiftKey];
+    // Which way the mouse goes, smoothed over the last moves.
+    if (prev) {
+      velocity = [velocity[0] * 0.6 + (e.clientX - prev[0]) * 0.4, velocity[1] * 0.6 + (e.clientY - prev[1]) * 0.4];
+    }
+    prev = [e.clientX, e.clientY];
     if (frame) {
       return;
     }
@@ -1624,7 +1654,8 @@ function setup_info_dodge() {
   document.addEventListener("mouseleave", () => {
     clearTimeout(back_timer);
     last = null;
-    go(false);
+    prev = null;
+    go(HOME);
   });
   // Releasing Shift with the mouse over them: out of the way again.
   document.addEventListener("keyup", e => {
@@ -1639,6 +1670,62 @@ function setup_info_dodge() {
     place();
     check();
   }).observe(info, { childList: true, subtree: true });
+
+  // Shift + click on a message must not select the text of the page up to it.
+  info.addEventListener("mousedown", e => {
+    if (e.shiftKey) e.preventDefault();
+  });
+
+  // Touch: a swipe moves the messages (kept on the screen); a tap is a click.
+  let drag = null;
+  let offset = [0, 0];
+  let dragged_at = 0;
+  let clamp = (x, y) => {
+    let r = info.getBoundingClientRect();
+    let left = r.left - offset[0], top = r.top - offset[1];
+    let w = r.width, h = r.height;
+    return [
+      Math.min(Math.max(x, 8 - left), window.innerWidth - 8 - left - w),
+      Math.min(Math.max(y, 8 - top), window.innerHeight - 8 - top - h),
+    ];
+  };
+  info.addEventListener("pointerdown", e => {
+    if (e.pointerType == "mouse") return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: offset[0], oy: offset[1], moved: false };
+  });
+  info.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId != drag.id) return;
+    let dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 10) return;
+      drag.moved = true;
+      try { info.setPointerCapture(e.pointerId); } catch (err) {}
+      info.classList.add("is-dragging");
+    }
+    offset = clamp(drag.ox + dx, drag.oy + dy);
+    info.style.translate = `${offset[0]}px ${offset[1]}px`;
+  });
+  let drag_end = e => {
+    if (!drag || e.pointerId != drag.id) return;
+    if (drag.moved) dragged_at = Date.now();
+    info.classList.remove("is-dragging");
+    drag = null;
+  };
+  info.addEventListener("pointerup", drag_end);
+  info.addEventListener("pointercancel", drag_end);
+  // The click that ends a swipe is not a tap.
+  info.addEventListener("click", e => {
+    if (Date.now() - dragged_at < 400) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+  window.addEventListener("resize", () => {
+    if (offset[0] || offset[1]) {
+      offset = clamp(offset[0], offset[1]);
+      info.style.translate = `${offset[0]}px ${offset[1]}px`;
+    }
+  });
 }
 
 // ---- Image preview on hover ----
@@ -2346,8 +2433,22 @@ function server_messages_hidden() {
     return new Set();
   }
 }
+// A URL in a message (kept in step with URL_PATTERN in server/messages.js); one at most.
+const URL_PATTERN = /https?:\/\/[^\s<>"'`、。，．「」『』（）()［］【】]+/g;
+function message_urls(text) {
+  return String(text || "").match(URL_PATTERN) || [];
+}
+// Escaped, with the URL as a link (new tab) and newlines as <br>.
 function server_message_html(text) {
-  return h_text(text).replace(/\n/g, "<br>");
+  let o = "", at = 0;
+  for (let m of String(text || "").matchAll(URL_PATTERN)) {
+    o += h_text(text.slice(at, m.index));
+    let url = m[0];
+    o += `<a href="${h_text(url).replace(/"/g, "&quot;")}" target="_blank" rel="noopener noreferrer">${h_text(url)}</a>`;
+    at = m.index + url.length;
+  }
+  o += h_text(text.slice(at));
+  return o.replace(/\n/g, "<br>");
 }
 // One toast under "Welcome ...": the coming birthday and the server messages, each in
 // turn (10 s) when there are several; each change slides in with a flash of its color.
@@ -2366,7 +2467,7 @@ function sync_server_messages(list) {
   let items = [];
   if (coming_up_html && !hidden.has("birthday")) items.push({ id: "birthday", html: coming_up_html, kind: "msg" });
   for (let m of list) {
-    if (!hidden.has(String(m.id))) items.push({ id: String(m.id), html: server_message_html(m.text), kind: m.kind == "warn" ? "warn" : "msg" });
+    if (!hidden.has(String(m.id))) items.push({ id: String(m.id), html: server_message_html(m.text), kind: m.kind == "warn" ? "warn" : "msg", url: message_urls(m.text)[0] || "" });
   }
   let key = JSON.stringify(items.map(m => [m.id, m.html, m.kind]));
   let li = ul.querySelector("li.server-msg");
@@ -2387,7 +2488,12 @@ function sync_server_messages(list) {
     else ul.prepend(li);
   }
   li.dataset.key = key;
-  li.onclick = () => {
+  li.onclick = e => {
+    // A message with a URL: a click (a tap) anywhere on it opens the URL in a new tab.
+    if (li.dataset.url) {
+      if (!e.target.closest("a")) window.open(li.dataset.url, "_blank", "noopener");
+      return;
+    }
     li.remove();
     clearInterval(server_msg_timer);
     server_msg_timer = null;
@@ -2399,6 +2505,8 @@ function sync_server_messages(list) {
   let show = turning => {
     let m = items[index];
     let p = li.querySelector("p");
+    li.dataset.url = m.url || "";
+    li.title = m.url ? `Opens ${m.url}` : "Click to hide (this tab)";
     p.className = m.kind;
     p.innerHTML = m.html
       + (items.length > 1 ? `<span class="server-msg-dots" aria-hidden="true">${items.map((_, i) => `<i${i == index ? ' class="is-on"' : ""}></i>`).join("")}</span>` : "");
@@ -2437,6 +2545,7 @@ function open_messages_dialog() {
         <span class="profile-label">新しいメッセージ</span>
         <textarea name="text" rows="3" maxlength="500" placeholder="例: 12/28〜1/4 はメンテナンスのため停止します"></textarea>
       </label>
+      <p class="job-hint server-msg-url-hint">URL（http:// か https://）は 1 つまで書けます。メッセージをクリック（タップ）すると開きます。</p>
       <div class="job-choice" role="radiogroup" aria-label="種類">
         <label><input type="radio" name="kind" value="msg" checked><span>お知らせ</span></label>
         <label><input type="radio" name="kind" value="warn"><span>警告<small>赤で表示</small></span></label>
@@ -2492,6 +2601,17 @@ function open_messages_dialog() {
   .then(r => r.json())
   .then(done)
   .catch(err => { error.textContent = "読み込めませんでした: " + err; });
+  // Two URLs or more: a warning while typing, and no sending (the server refuses too).
+  let url_hint = dialog.querySelector(".server-msg-url-hint");
+  let too_many_urls = () => message_urls(form.elements.text.value).length > 1;
+  form.elements.text.addEventListener("input", () => {
+    let bad = too_many_urls();
+    url_hint.classList.toggle("is-error", bad);
+    url_hint.textContent = bad
+      ? `URL は 1 つまでです（${message_urls(form.elements.text.value).length} つあります）。`
+      : "URL（http:// か https://）は 1 つまで書けます。メッセージをクリック（タップ）すると開きます。";
+    submit.disabled = bad;
+  });
   dialog.querySelector(".job-cancel").onclick = close_job_dialog;
   dialog.addEventListener("mousedown", e => { if (e.target == dialog) close_job_dialog(); });
   dialog.addEventListener("keydown", e => { if (e.key == "Escape") close_job_dialog(); });
@@ -2501,6 +2621,10 @@ function open_messages_dialog() {
     if (text === "") {
       error.textContent = "メッセージを入力してください。";
       form.elements.text.focus();
+      return;
+    }
+    if (too_many_urls()) {
+      error.textContent = "URL は 1 つまでです。";
       return;
     }
     let data = new FormData();
