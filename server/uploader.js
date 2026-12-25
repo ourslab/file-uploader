@@ -431,9 +431,9 @@ async function process_files_sent(c, file_tag, code) {
     files_count += 1;
     let row = db.prepare("SELECT id FROM SentFiles WHERE name = ? AND code = ?").get(file_name, code);
     if (row) {
-      db.prepare("UPDATE SentFiles SET stt = 1, hidden_at = NULL WHERE id = ?").run(row.id);
+      db.prepare("UPDATE SentFiles SET stt = 1, hidden_at = NULL, updated_at = ? WHERE id = ?").run(U.time_stamp(), row.id);
     } else {
-      db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt) VALUES (?, ?, ?, ?, 1)").run(file_name, file_path, code, file_tag);
+      db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt, updated_at) VALUES (?, ?, ?, ?, 1, ?)").run(file_name, file_path, code, file_tag, U.time_stamp());
     }
   }
   c.upload_code = code;
@@ -853,8 +853,15 @@ function file_kind_of(c, ext) {
   return "other";
 }
 function code_to_label(code) {
-  let m = String(code).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})\d{2}$/);
-  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : code;
+  let time = U.code_time(code);
+  return time ? time.slice(0, 16) : code;
+}
+// When the file was added or last changed ("" when unknown).
+function updated_of(data) {
+  return data.updated_at || U.code_time(data.code) || "";
+}
+function newest(a, b) {
+  return a > b ? a : b;
 }
 function show_convert_menu(c, data) {
   let conversions = C.get_conversions_for(c, data);
@@ -883,7 +890,7 @@ function show_convert_menu(c, data) {
 // Folders come first (natural order), then files; at the top level files keep the
 // upload order. A chain of folders that only contain one folder is one row ("a/b/c").
 function file_tree_rows(records) {
-  let new_node = () => ({ dirs: new Map(), files: [], ids: [] });
+  let new_node = () => ({ dirs: new Map(), files: [], ids: [], updated: "" });
   let root = new_node();
   for (let rec of records) {
     let data = Object.assign({}, rec);
@@ -896,6 +903,7 @@ function file_tree_rows(records) {
       }
       node = node.dirs.get(part);
       node.ids.push(data.id);
+      node.updated = newest(node.updated, updated_of(data));
     }
     node.files.push(data);
   }
@@ -919,7 +927,7 @@ function file_tree_emit(node, p, depth, rows) {
       full += `/${k}`;
       child = v;
     }
-    rows.push({ type: "folder", folder: full, dir: p, label, depth, ids: child.ids });
+    rows.push({ type: "folder", folder: full, dir: p, label, depth, ids: child.ids, updated_at: child.updated });
     file_tree_emit(child, full, depth + 1, rows);
   }
   let files = node.files.slice();
@@ -986,7 +994,7 @@ function show_files_list(c, show_trash, file_tag) {
       o += "<p class=\"empty\">No files yet. Drop files anywhere on this page, paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or use <b>Upload</b>.</p>";
     }
   }
-  // Keep the files of one upload (code) together, newest upload first, so a bracket
+  // Keep the files of one upload (code) together, last changed upload first, so a bracket
   // on the left can mark each upload. Files from folder uploads are shown as a tree.
   let by_code = new Map();
   for (let data of records) {
@@ -994,7 +1002,10 @@ function show_files_list(c, show_trash, file_tag) {
     by_code.get(data.code).push(data);
   }
   let rows = [];
-  for (let code_files of by_code.values()) {
+  let last_change = files => files.map(updated_of).reduce(newest, "");
+  let uploads = Array.from(by_code.values(), files => ({ files, updated: last_change(files) }));
+  uploads.sort((a, b) => (a.updated < b.updated ? 1 : (a.updated > b.updated ? -1 : 0)));
+  for (let { files: code_files } of uploads) {
     let group = file_tree_rows(code_files);
     let n = group.length;
     // Files the collapsed upload hides: all but the first row (or its folder).
@@ -1013,22 +1024,26 @@ function show_files_list(c, show_trash, file_tag) {
     let depth = parseInt(data.depth, 10);
     let dir_attr = h(data.dir);
     let classes = `file-row rail-${data.rail}` + (data.first ? " code-first" : "") + (data.type == "folder" ? " folder-row" : "");
-    let date = code_to_label(data.code);
+    // The time of this file (of the newest file in a folder); the upload date is its hint.
+    let uploaded = code_to_label(data.code);
+    let date = updated_of(data).slice(0, 16) || uploaded;
     if (can_edit) {
-      // Clicking the upload date selects every file of that upload (same code).
-      date = `<button type="button" class="code-select" title="Select all files of this upload" onclick="select_code(this)" onmouseenter="code_highlight(this)" onmouseleave="code_highlight(null)" onfocus="code_highlight(this)" onblur="code_highlight(null)">${date}</button>`;
+      // Clicking the date selects every file of that upload (same code).
+      date = `<button type="button" class="code-select" title="Uploaded ${uploaded}. Click to select all files of this upload" onclick="select_code(this)" onmouseenter="code_highlight(this)" onmouseleave="code_highlight(null)" onfocus="code_highlight(this)" onblur="code_highlight(null)">${date}</button>`;
+    } else {
+      date = `<span title="Uploaded ${uploaded}">${date}</span>`;
     }
     if (data.type == "folder") {
       let folder_attr = h(data.folder);
       let ids = data.ids.join(",");
       let draggable = can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move the folder\"" : "";
-      o += `<li class="${classes}" style="--depth:${depth}" data-code="${data.code}" data-dir="${dir_attr}" data-folder="${folder_attr}" data-ids="${ids}"${draggable}>`;
+      o += `<li class="${classes}" style="--depth:${depth}" data-code="${data.code}" data-uploaded="${uploaded}" data-dir="${dir_attr}" data-folder="${folder_attr}" data-ids="${ids}"${draggable}>`;
       if (can_edit) {
         o += `<input type="checkbox" class="folder-check" onclick="folder_check_click(event, this)" aria-label="Select the folder ${data.label}">`;
       }
     } else {
       let draggable = can_edit ? " draggable=\"true\" title=\"Drag onto a tag in the sidebar to move\"" : "";
-      o += `<li class="${classes}" style="--depth:${depth}" data-code="${data.code}" data-dir="${dir_attr}" data-id="${data.id}" data-name="${data.name}"${draggable}>`;
+      o += `<li class="${classes}" style="--depth:${depth}" data-code="${data.code}" data-uploaded="${uploaded}" data-dir="${dir_attr}" data-id="${data.id}" data-name="${data.name}"${draggable}>`;
       if (can_edit) {
         o += `<input type="checkbox" class="file-check" value="${data.id}" onclick="file_check_click(event, this)" aria-label="Select ${data.name}">`;
       }

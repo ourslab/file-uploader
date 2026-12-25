@@ -222,13 +222,12 @@ function drop_target_of(el) {
   }
   let folder = row.classList.contains("folder-row");
   let dir = folder ? row.dataset.folder : (row.dataset.dir || "");
-  let date = row.querySelector(".code-select");
   return {
     code: row.dataset.code,
     dir: dir,
     row: row,
     folder: folder,
-    date: date ? date.textContent.trim() : row.dataset.code,
+    date: row.dataset.uploaded || row.dataset.code,
   };
 }
 function show_drop_target(target) {

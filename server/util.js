@@ -64,6 +64,15 @@ function pad(n, w = 2) {
 function now_code(d = new Date()) {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
+// "YYYY-MM-DD HH:MM:SS" in the server time zone, as datetime('now', 'localtime').
+function time_stamp(d = new Date()) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+// The time in an upload code (YYYYmmddHHMMSS) as a time stamp; null for other codes.
+function code_time(code) {
+  let m = String(code).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : null;
+}
 function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
@@ -146,6 +155,6 @@ function natcasecmp(a, b) {
 }
 
 module.exports = {
-  safe_str, unsafe_str, safe_rel_path, safe_tag, is_code, h, js, pad, now_code, sleep, q,
+  safe_str, unsafe_str, safe_rel_path, safe_tag, is_code, h, js, pad, now_code, time_stamp, code_time, sleep, q,
   file_url, ext_of, stem_of, dirname_of, run, run_file, with_lock, plural_files, parse_ids, natcasecmp,
 };

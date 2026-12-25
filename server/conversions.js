@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const config = require("./config");
 const { db } = require("./db");
-const { q, run, ext_of, stem_of, dirname_of, safe_rel_path } = require("./util");
+const { q, run, ext_of, stem_of, dirname_of, safe_rel_path, time_stamp } = require("./util");
 
 const TEX2PDF = path.join(__dirname, "tex2pdf.sh");
 const TOOLS = path.join(__dirname, "..", "tools");
@@ -131,8 +131,11 @@ async function tex_compile({ cwd, dst_dir, src, code, tag, name_prefix = "", eng
   }
   let ensure = (name, stt) => {
     let exists = db.prepare("SELECT id FROM SentFiles WHERE name = ? AND code = ?").get(name_prefix + name, code);
-    if (!exists) {
-      db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt) VALUES (?, ?, ?, ?, ?)").run(name_prefix + name, `${dst_dir}/${name}`, code, tag, stt);
+    let updated_at = written_at(dst_dir ? path.join(abs_storage(dst_dir), name) : path.join(cwd, name));
+    if (exists) {
+      db.prepare("UPDATE SentFiles SET updated_at = ? WHERE id = ?").run(updated_at, exists.id);
+    } else {
+      db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(name_prefix + name, `${dst_dir}/${name}`, code, tag, stt, updated_at);
     }
   };
   if (status == 0) {
@@ -276,6 +279,15 @@ function get_conversions_for(c, data) {
   }
   return result;
 }
+// When a generated file was put there. The ctime, not the mtime: files from a ZIP keep the
+// times of the archive. Not simply now: a failed conversion leaves the earlier output.
+function written_at(p) {
+  try {
+    return time_stamp(fs.statSync(p).ctime);
+  } catch (e) {
+    return time_stamp();
+  }
+}
 // Insert a record for a generated file, or revive the existing one.
 // Re-running a conversion overwrites the file, so it must reuse the same record.
 function register_output(cwd, dst_dir, name, code, tag, stt = 1) {
@@ -283,10 +295,11 @@ function register_output(cwd, dst_dir, name, code, tag, stt = 1) {
     return false;
   }
   let row = db.prepare("SELECT id FROM SentFiles WHERE name = ? AND code = ? AND tag = ?").get(name, code, tag);
+  let updated_at = written_at(path.join(cwd, name));
   if (row) {
-    db.prepare("UPDATE SentFiles SET stt = ? WHERE id = ?").run(stt, row.id);
+    db.prepare("UPDATE SentFiles SET stt = ?, updated_at = ? WHERE id = ?").run(stt, updated_at, row.id);
   } else {
-    db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt) VALUES (?, ?, ?, ?, ?)").run(name, `${dst_dir}/${name}`, code, tag, stt);
+    db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(name, `${dst_dir}/${name}`, code, tag, stt, updated_at);
   }
   return true;
 }

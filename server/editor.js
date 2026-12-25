@@ -114,8 +114,11 @@ async function editor_write(p, file_name, file_data, rev) {
   let row = db.prepare("SELECT id FROM SentFiles WHERE code = ? AND tag = ? AND name = ?").get(p.code, p.tag, file_name);
   if (row) {
     db.prepare("UPDATE SentFiles SET stt = 1, hidden_at = NULL WHERE id = ?").run(row.id);
+    if (written) {
+      db.prepare("UPDATE SentFiles SET updated_at = ? WHERE id = ?").run(U.time_stamp(), row.id);
+    }
   } else {
-    db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt) VALUES (?, ?, ?, ?, 1)").run(file_name, `${p.dir_name}/${file_name}`, p.code, p.tag);
+    db.prepare("INSERT INTO SentFiles (name, path, code, tag, stt, updated_at) VALUES (?, ?, ?, ?, 1, ?)").run(file_name, `${p.dir_name}/${file_name}`, p.code, p.tag, U.time_stamp());
   }
   return written;
 }

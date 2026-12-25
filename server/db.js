@@ -6,6 +6,7 @@
 const fs = require("fs");
 const path = require("path");
 const config = require("./config");
+const U = require("./util");
 
 // node:sqlite warns that it is experimental at every start: only that warning is dropped.
 function load_sqlite() {
@@ -138,6 +139,22 @@ ensure_column("Users", "startup_admin", "INTEGER NOT NULL DEFAULT 0");
 // anything in the "password" authentication mode).
 ensure_column("UserTokens", "authenticated", "INTEGER NOT NULL DEFAULT 0");
 ensure_column("SentFiles", "hidden_at", "TEXT DEFAULT NULL");
+// When the content of the file last changed (upload, conversion, LaTeX editor); renaming,
+// moving and the trash leave it. The code stays the id of the upload.
+ensure_column("SentFiles", "updated_at", "TEXT DEFAULT NULL");
+// Records without it (older or imported data) get the time of the file on disk, but not
+// one before the upload (files from a ZIP keep the times of the archive).
+db.transaction(() => {
+  let set = db.prepare("UPDATE SentFiles SET updated_at = ? WHERE id = ?");
+  for (let row of db.prepare("SELECT id, path, code FROM SentFiles WHERE updated_at IS NULL").all()) {
+    let time = U.code_time(row.code);
+    try {
+      let on_disk = U.time_stamp(fs.statSync(path.join(config.storage_dir, row.path)).mtime);
+      if (time === null || on_disk > time) time = on_disk;
+    } catch (e) {}
+    if (time !== null) set.run(time, row.id);
+  }
+})();
 
 // Long jobs (server/jobs.js): saving a video or image from a URL, converting a video.
 // The progress of a running job is kept in memory and written here now and then.
